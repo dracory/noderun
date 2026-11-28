@@ -1408,8 +1408,16 @@ func (e *WorkflowEngine) requeueDurable(ctx context.Context, workflow nodestore.
 
 	e.traverse(ctx, workflow.GetID(), workflow, func(inboxes *inbox, _ map[string][]nodestore.EdgeInterface, _ func(string, nodestore.MessageInterface) error) {
 		for i := range rows {
-			if n, ok := byID[rows[i].NodeID]; ok && (n.GetType() == "queue" || n.GetType() == "checkpoint") {
-				continue
+			if n, ok := byID[rows[i].NodeID]; ok {
+				if n.GetType() == "queue" || n.GetType() == "checkpoint" {
+					continue
+				}
+				// Rows for nodes disabled in this deploy stay persisted
+				// instead of being dropped; re-enabling the node can
+				// recover them on a later deploy.
+				if nodeDisabled(workflow, n) {
+					continue
+				}
 			}
 			// Auto problem-queue rows (onError="auto") are adopted by
 			// the system queue's own arm() when it materializes.
@@ -1463,6 +1471,13 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 	}
 	outEdges := make(map[string][]nodestore.EdgeInterface, len(workflow.GetEdges()))
 	for _, edge := range workflow.GetEdges() {
+		// A disabled target is absent at runtime, so its input wires do
+		// not exist either. Filtering here is important for durable
+		// inboxes: messages must stop at the upstream node rather than
+		// being persisted for a node that cannot run in this deploy.
+		if target, ok := byID[edge.GetTarget()]; ok && nodeDisabled(workflow, target) {
+			continue
+		}
 		outEdges[edge.GetSource()] = append(outEdges[edge.GetSource()], edge)
 	}
 
@@ -1516,7 +1531,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 	}
 
 	// dispatchItem runs one queued item to completion: node lookup,
-	// disabled-node bypass, executor resolution, runNode, output fan-out.
+	// disabled-node short-circuit, executor resolution, runNode, output fan-out.
 	// Returns true when the traversal must stop (step quota breach).
 	dispatchItem := func(item InboxItem) (stop bool) {
 		node, ok := byID[item.NodeID]
@@ -1526,13 +1541,10 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		// Items admitted outside offer (durable requeue via
 		// AdmitStored) still carry their lineage's step count.
 		carriedSteps(item.Payload)
-		// Disabled nodes are bypassed: the message flows through
-		// unchanged to every outgoing edge — the wire stays live and
-		// the node does nothing (Node-RED "d" semantics).
+		// Disabled nodes are absent at runtime: the node neither runs
+		// nor forwards the message, so a disabled node in the middle of
+		// a flow stops that branch (Node-RED "d" semantics).
 		if nodeDisabled(workflow, node) {
-			for _, edge := range outEdges[node.GetID()] {
-				_ = offer(edge.GetTarget(), nodebase.ClonePayload(item.Payload))
-			}
 			return false
 		}
 		executor, err := e.executorForNode(workflowID, node)

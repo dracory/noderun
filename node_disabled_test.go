@@ -100,9 +100,12 @@ func TestDisabledHTTPTriggerDoesNotBind(t *testing.T) {
 	defer func() { _ = engine.StopWorkflow(wfEnabled.ID) }()
 }
 
-// TestDisabledFunctionPassesThrough — messages reaching a disabled
-// processing node flow downstream unchanged (the wire stays live).
-func TestDisabledFunctionPassesThrough(t *testing.T) {
+// TestDisabledFunctionStopsFlow — a disabled processing node is not
+// created at runtime, so messages reaching it stop there. They must
+// neither execute the node nor pass through it unchanged. This is
+// Node-RED's documented semantics for a disabled node in the middle
+// of a flow.
+func TestDisabledFunctionStopsFlow(t *testing.T) {
 	workflow := &Workflow{
 		ID:   "test-disabled-function",
 		Name: "Disabled Function Flow",
@@ -138,22 +141,19 @@ func TestDisabledFunctionPassesThrough(t *testing.T) {
 	}
 	defer func() { _ = engine.StopWorkflow(workflow.ID) }()
 
-	if nodes, _ := waitForStatus(engine, workflow.ID, "dbg", "ok", 2*time.Second); nodes["dbg"] != "ok" {
-		t.Fatalf("debug node never ran; statuses=%v", nodes)
+	time.Sleep(300 * time.Millisecond)
+	_, nodes, _, _ := engine.GetWorkflowSnapshot(workflow.ID, 0)
+	if nodes["dbg"] == "ok" {
+		t.Fatal("debug node ran downstream of a disabled function")
 	}
 
-	msgs := debugEvents(engine, workflow.ID)
-	seenOrig := false
-	for _, m := range msgs {
-		if strings.Contains(m, "orig") {
-			seenOrig = true
-		}
+	for _, m := range debugEvents(engine, workflow.ID) {
 		if strings.Contains(m, "changed") {
 			t.Fatalf("disabled function executed: event %q", m)
 		}
-	}
-	if !seenOrig {
-		t.Fatalf("payload did not pass through unchanged; events=%v", msgs)
+		if strings.Contains(m, "orig") {
+			t.Fatalf("message passed through a disabled function: event %q", m)
+		}
 	}
 }
 
@@ -205,7 +205,7 @@ func TestDisabledFlowTab(t *testing.T) {
 }
 
 // TestDisabledGroup — a node inside a view group marked disabled is
-// inert; nodes outside the group keep working.
+// inert and stops messages instead of passing them through.
 func TestDisabledGroup(t *testing.T) {
 	workflow := &Workflow{
 		ID:   "test-disabled-group",
@@ -251,13 +251,87 @@ func TestDisabledGroup(t *testing.T) {
 	}
 	defer func() { _ = engine.StopWorkflow(workflow.ID) }()
 
-	if nodes, _ := waitForStatus(engine, workflow.ID, "dbg", "ok", 2*time.Second); nodes["dbg"] != "ok" {
-		t.Fatalf("debug node never ran; statuses=%v", nodes)
+	time.Sleep(300 * time.Millisecond)
+	_, nodes, _, _ := engine.GetWorkflowSnapshot(workflow.ID, 0)
+	if nodes["dbg"] == "ok" {
+		t.Fatal("debug node ran downstream of a function inside a disabled group")
 	}
 	for _, m := range debugEvents(engine, workflow.ID) {
 		if strings.Contains(m, "changed") {
 			t.Fatalf("function inside a disabled group executed: event %q", m)
 		}
+		if strings.Contains(m, "orig") {
+			t.Fatalf("message passed through a function inside a disabled group: event %q", m)
+		}
+	}
+}
+
+// TestDisabledNodeDoesNotPersistInboxWrite — wires into a disabled
+// node are absent for the deploy, so an upstream node must not even
+// write a durable inbox row for the disabled target.
+func TestDisabledNodeDoesNotPersistInboxWrite(t *testing.T) {
+	workflow := &Workflow{
+		ID:   "test-disabled-no-inbox-write",
+		Name: "Disabled Node Inbox Write",
+		Nodes: []Node{
+			{ID: "inj", Type: "inject", Data: map[string]interface{}{
+				"payload": "orig", "payloadType": "str", "once": true,
+			}},
+			{ID: "fn", Type: "function", Data: map[string]interface{}{
+				"func": "return msg;", "d": true,
+			}},
+		},
+		Edges: []Edge{{ID: "e1", Source: "inj", Target: "fn"}},
+	}
+	store := NewFakeDurableStore()
+	engine := NewEngine()
+	engine.DurableInboxStore = store
+	if _, err := engine.DeployWorkflow(context.Background(), workflow, nil); err != nil {
+		t.Fatalf("deploy failed: %v", err)
+	}
+	defer func() { _ = engine.StopWorkflow(workflow.ID) }()
+
+	time.Sleep(300 * time.Millisecond)
+	store.mu.Lock()
+	saves := store.saves
+	store.mu.Unlock()
+	if saves != 0 {
+		t.Fatalf("disabled target received %d durable inbox writes", saves)
+	}
+}
+
+// TestDisabledNodeSurvivingInboxRowIsPreserved — a durable row written
+// while a node was enabled must not be discarded by a later deploy
+// where the node is disabled. It stays persisted so re-enabling the
+// node can recover it instead of losing the message.
+func TestDisabledNodeSurvivingInboxRowIsPreserved(t *testing.T) {
+	workflow := &Workflow{
+		ID:   "test-disabled-surviving-row",
+		Name: "Disabled Node Surviving Row",
+		Nodes: []Node{
+			{ID: "fn", Type: "function", Data: map[string]interface{}{
+				"func": "return msg;", "d": true,
+			}},
+		},
+	}
+	store := NewFakeDurableStore()
+	if err := store.SaveInboxItem(&DurableInboxItem{
+		WorkflowID: workflow.ID,
+		NodeID:     "fn",
+		Payload:    nodestore.NewMessage().SetPayload("surviving"),
+	}); err != nil {
+		t.Fatalf("seed inbox row: %v", err)
+	}
+	engine := NewEngine()
+	engine.DurableInboxStore = store
+	if _, err := engine.DeployWorkflow(context.Background(), workflow, nil); err != nil {
+		t.Fatalf("deploy failed: %v", err)
+	}
+	defer func() { _ = engine.StopWorkflow(workflow.ID) }()
+
+	time.Sleep(300 * time.Millisecond)
+	if got := store.RowCount(workflow.ID); got != 1 {
+		t.Fatalf("surviving row count = %d, want 1", got)
 	}
 }
 
