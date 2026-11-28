@@ -352,3 +352,52 @@ func TestRestartDeliversDeadRunnersClaimedRow(t *testing.T) {
 		t.Fatalf("double delivery detected: %v", got)
 	}
 }
+
+// TestNeatInboxStoreExistingReleasedShape verifies the schema-compatible
+// production fix against a table created in the released shape: the identity
+// column remains seq and the claim columns already exist. The constructor
+// must adopt that table without renaming or rebuilding it, and save/claim must
+// continue to work.
+func TestNeatInboxStoreExistingReleasedShape(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+
+	_, err = db.Exec(`CREATE TABLE node_inbox_messages (
+		seq INTEGER PRIMARY KEY AUTOINCREMENT,
+		workflow_id TEXT NOT NULL,
+		node_id TEXT NOT NULL,
+		payload TEXT NOT NULL,
+		status TEXT,
+		claimed_by TEXT,
+		claimed_at TEXT,
+		claim_expires_at TEXT,
+		enqueued_at DATETIME
+	)`)
+	if err != nil {
+		t.Fatalf("create released-shape inbox table: %v", err)
+	}
+
+	store, err := NewNeatInboxStore(db)
+	if err != nil {
+		t.Fatalf("adopt released-shape inbox table: %v", err)
+	}
+	item := &DurableInboxItem{
+		WorkflowID: "released-wf",
+		NodeID:     "node",
+		Payload:    nodestore.NewMessage().SetID("released-msg").SetPayload("released-shape"),
+	}
+	if err := store.SaveInboxItem(item); err != nil {
+		t.Fatalf("save into released-shape table: %v", err)
+	}
+	if item.Seq <= 0 {
+		t.Fatalf("seq was not assigned from existing identity column: %d", item.Seq)
+	}
+	claimed, err := store.ClaimInboxItem("released-wf", item.Seq, "runner-released", time.Minute)
+	if err != nil || !claimed {
+		t.Fatalf("claim in released-shape table: claimed=%v err=%v", claimed, err)
+	}
+}

@@ -2,9 +2,7 @@ package noderunner
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/dracory/neat"
@@ -18,10 +16,12 @@ import (
 // durable inbox and executes its graph when several runners share one
 // database.
 //
-// Expiry is stored as UTC 'YYYY-MM-DD HH:MM:SS' text and compared
-// against the DB clock (CURRENT_TIMESTAMP) in claim predicates, so
-// hosts with skewed clocks still agree — the same contract as the
-// flowadmin original.
+// Expiry is stored as UTC 'YYYY-MM-DD HH:MM:SS' text. Expiry decisions are
+// made in Go against the database clock probed through the driver rather than
+// through SQL datetime arithmetic because the column is text and
+// CURRENT_TIMESTAMP representations/types differ across SQLite, PostgreSQL and
+// MySQL. Claim updates use portable compare-and-swap equality predicates over
+// the exact lease state read before the update.
 //
 // Table names are distinct from flowadmin's (node_workflow_leases /
 // node_runners) so the two engines never fight over the same lease
@@ -47,9 +47,9 @@ func (runnerRow) TableName() string {
 }
 
 // leaseRow is the database row for the node_workflow_leases table.
-// ExpiresAt is stored as UTC 'YYYY-MM-DD HH:MM:SS' text so that the
-// portable CURRENT_TIMESTAMP comparison in the claim predicate works
-// lexically on SQLite and as timestamps on client-server dialects.
+// ExpiresAt is stored as UTC 'YYYY-MM-DD HH:MM:SS' text so the value passes
+// through every supported SQL dialect unchanged; expiry ordering is evaluated
+// in Go against the probed database clock.
 type leaseRow struct {
 	WorkflowID string `db:"workflow_id"`
 	RunnerID   string `db:"runner_id"`
@@ -62,25 +62,17 @@ func (leaseRow) TableName() string {
 	return leaseTableName
 }
 
-// leaseTimeFormat matches CURRENT_TIMESTAMP's text layout so expiry
-// comparisons hold on every neat dialect.
-const leaseTimeFormat = "2006-01-02 15:04:05"
-
-// leaseExpiry converts a Go TTL into the stored expiry timestamp,
-// computed on the caller's clock but always compared against the DB
-// clock (CURRENT_TIMESTAMP) in predicates — clock skew between hosts
-// therefore shifts the effective TTL rather than breaking correctness.
-func leaseExpiry(ttl time.Duration) string {
-	return time.Now().UTC().Add(ttl).Format(leaseTimeFormat)
+// leaseExpiryAt converts the probed database time plus a TTL into the stored
+// expiry timestamp. Using the database clock for both the comparison and the
+// written expiry keeps hosts with skewed local clocks in agreement.
+func leaseExpiryAt(now time.Time, ttl time.Duration) string {
+	return formatPortableSQLTime(now.Add(ttl))
 }
 
-// parseLeaseTime reads a stored expiry timestamp (accepts fractional
-// seconds that some dialects append).
+// parseLeaseTime reads a stored lease timestamp.
 func parseLeaseTime(s string) time.Time {
-	for _, f := range []string{"2006-01-02 15:04:05.999999999", leaseTimeFormat, time.RFC3339} {
-		if t, err := time.Parse(f, s); err == nil {
-			return t.UTC()
-		}
+	if parsed, ok := parsePortableSQLTime(s); ok {
+		return parsed
 	}
 	return time.Time{}
 }
@@ -89,7 +81,10 @@ func parseLeaseTime(s string) time.Time {
 // Construct it on the same *sql.DB the entitystore uses (see
 // nodeadmin) so leases coordinate every runner on that database.
 type NeatLeaseStore struct {
-	db *neat.Database
+	db         *neat.Database
+	sqlDB      *sql.DB
+	driver     string
+	clockProbe databaseClockProbe
 }
 
 // NewNeatLeaseStore wraps an open *sql.DB in a neat Database (driver
@@ -103,7 +98,11 @@ func NewNeatLeaseStore(sqlDB *sql.DB) (*NeatLeaseStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("neat lease store: %w", err)
 	}
-	s := &NeatLeaseStore{db: db}
+	s := &NeatLeaseStore{
+		db:     db,
+		sqlDB:  sqlDB,
+		driver: db.Query().Driver().String(),
+	}
 	if err := s.migrate(); err != nil {
 		return nil, fmt.Errorf("neat lease store migrate: %w", err)
 	}
@@ -131,9 +130,9 @@ func (s *NeatLeaseStore) migrate() error {
 			t.String("workflow_id")
 			t.String("runner_id")
 			// String-typed (not DateTime) so the 'YYYY-MM-DD HH:MM:SS'
-			// value passes through verbatim and the lexical
-			// CURRENT_TIMESTAMP comparison holds on every dialect —
-			// same pattern as the inbox claim columns.
+			// UTC value passes through verbatim. Expiry comparisons are
+			// performed in Go rather than as SQL datetime arithmetic —
+			// the same pattern as the inbox claim columns.
 			t.String("expires_at")
 			t.Integer("generation")
 			t.Primary("workflow_id")
@@ -145,88 +144,120 @@ func (s *NeatLeaseStore) migrate() error {
 	return nil
 }
 
-// ClaimLease implements LeaseStore. The conditional UPDATE is atomic
-// because SQL writers serialize; it succeeds only when the lease is
-// free, expired (per the DB clock) or already ours. When no row exists
-// yet we insert one, then fall back to the UPDATE — which resolves the
-// concurrent-insert race the same way (one side loses the PK insert,
-// retries the UPDATE, sees a live holder).
+// ClaimLease implements LeaseStore. It probes the database clock once per
+// claim batch, evaluates expiry in Go against that value after reading the
+// row, and transfers ownership with one atomic compare-and-swap UPDATE
+// constrained to the exact runner/expiry state that was read. When no row
+// exists, the natural-key insert itself is the first ownership race: only one
+// concurrent insert can win the workflow primary key.
 func (s *NeatLeaseStore) ClaimLease(workflowID, runnerID string, ttl time.Duration) (bool, string, error) {
 	if workflowID == "" || runnerID == "" {
 		return false, "", fmt.Errorf("workflowID and runnerID are required")
 	}
-	expiry := leaseExpiry(ttl)
-
-	claim := func() (int64, error) {
-		res, err := s.db.Query().Table(leaseTableName).
-			Where("workflow_id = ? AND (expires_at < CURRENT_TIMESTAMP OR runner_id = ?)", workflowID, runnerID).
-			// generation is left untouched — the neat Update builder
-			// cannot express "generation + 1" and the counter is
-			// advisory anyway (lease decisions ride on expiry).
-			Update(map[string]interface{}{
-				"runner_id":  runnerID,
-				"expires_at": expiry,
-			})
-		if err != nil {
-			return 0, err
-		}
-		return res.RowsAffected, nil
-	}
-
-	updated, err := claim()
+	now, err := readDatabaseClock(s.sqlDB, s.clockProbe)
 	if err != nil {
-		return false, "", fmt.Errorf("failed to claim lease: %w", err)
-	}
-	if updated > 0 {
-		return true, "", nil
+		return false, "", fmt.Errorf("failed to read database clock for lease claim: %w", err)
 	}
 
-	// UPDATE matched nothing: either no row exists or a live runner
-	// holds it.
+	var insertErr error
+	for attempt := 0; attempt < 4; attempt++ {
+		expiry := leaseExpiryAt(now, ttl)
+
+		var row leaseRow
+		err := s.db.Query().Model(&leaseRow{}).Where("workflow_id = ?", workflowID).First(&row)
+		if err == nil {
+			if row.RunnerID != runnerID && !portableSQLTimeExpired(row.ExpiresAt, now) {
+				return false, row.RunnerID, nil
+			}
+
+			res, updateErr := s.db.Query().Table(leaseTableName).
+				Where("workflow_id = ? AND runner_id = ? AND expires_at = ?", workflowID, row.RunnerID, row.ExpiresAt).
+				// generation is left untouched — the neat Update builder
+				// cannot express "generation + 1" and the counter is
+				// advisory anyway (lease decisions ride on expiry).
+				Update(map[string]interface{}{
+					"runner_id":  runnerID,
+					"expires_at": expiry,
+				})
+			if updateErr != nil {
+				return false, "", fmt.Errorf("failed to claim lease: %w", updateErr)
+			}
+			if res.RowsAffected > 0 {
+				return true, "", nil
+			}
+			// Another runner changed or removed the row between the read and
+			// the compare-and-swap update. Re-read and let the next attempt
+			// decide whether this runner may insert or claim it.
+			time.Sleep(time.Duration(attempt+1) * time.Millisecond)
+			continue
+		}
+		if !isNeatNotFound(err) {
+			return false, "", fmt.Errorf("failed to read lease: %w", err)
+		}
+
+		// These tables use natural primary keys and have no id column, so the
+		// insert deliberately does not use neat's auto-increment-oriented
+		// InsertGetId.
+		insertErr = neatSQLInsert(
+			s.sqlDB,
+			s.driver,
+			leaseTableName,
+			[]string{"workflow_id", "runner_id", "expires_at", "generation"},
+			[]any{workflowID, runnerID, expiry, 1},
+		)
+		if insertErr == nil {
+			return true, "", nil
+		}
+		// Usually this is a duplicate-key race with another claimant. Looping
+		// re-reads the winner's row; a real database error is returned below
+		// if no row appears. The short backoff also gives SQLite's writer lock
+		// time to clear before the retry.
+		time.Sleep(time.Duration(attempt+1) * time.Millisecond)
+	}
+
 	var row leaseRow
-	err = s.db.Query().Model(&leaseRow{}).Where("workflow_id = ?", workflowID).First(&row)
-	if err == nil {
+	if err := s.db.Query().Model(&leaseRow{}).Where("workflow_id = ?", workflowID).First(&row); err == nil {
+		if row.RunnerID == runnerID {
+			return true, "", nil
+		}
 		return false, row.RunnerID, nil
 	}
-	if !isLeaseNotFound(err) {
-		return false, "", fmt.Errorf("failed to read lease: %w", err)
+	if insertErr != nil {
+		return false, "", fmt.Errorf("failed to insert lease: %w", insertErr)
 	}
-
-	// No row — insert generation 1. If another runner inserted first,
-	// the PK violation surfaces as an error; retry the guarded UPDATE
-	// to learn who won.
-	_, insErr := s.db.Query().Table(leaseTableName).InsertGetId(map[string]interface{}{
-		"workflow_id": workflowID,
-		"runner_id":   runnerID,
-		"expires_at":  expiry,
-		"generation":  1,
-	})
-	if insErr == nil {
-		return true, "", nil
-	}
-	updated, err = claim()
-	if err != nil {
-		return false, "", fmt.Errorf("failed to claim lease: %w", err)
-	}
-	if updated > 0 {
-		return true, "", nil
-	}
-	if err := s.db.Query().Model(&leaseRow{}).Where("workflow_id = ?", workflowID).First(&row); err != nil {
-		return false, "", fmt.Errorf("failed to read lease: %w", err)
-	}
-	return false, row.RunnerID, nil
+	return false, "", fmt.Errorf("failed to claim lease after concurrent retries")
 }
 
 // RenewLease implements LeaseStore. Zero rows affected means the lease
 // was lost (taken over or released).
 func (s *NeatLeaseStore) RenewLease(workflowID, runnerID string, ttl time.Duration) (bool, error) {
+	now, err := readDatabaseClock(s.sqlDB, s.clockProbe)
+	if err != nil {
+		return false, fmt.Errorf("failed to read database clock for lease renewal: %w", err)
+	}
 	res, err := s.db.Query().Table(leaseTableName).
 		Where("workflow_id = ? AND runner_id = ?", workflowID, runnerID).
-		Update(map[string]interface{}{"expires_at": leaseExpiry(ttl)})
+		Update(map[string]interface{}{"expires_at": leaseExpiryAt(now, ttl)})
 	if err != nil {
 		return false, fmt.Errorf("failed to renew lease: %w", err)
 	}
-	return res.RowsAffected > 0, nil
+	if res.RowsAffected > 0 {
+		return true, nil
+	}
+	// MySQL reports zero affected rows when a renewal within the stored
+	// one-second resolution writes the same expiry value. Confirm ownership
+	// instead of treating that no-op write as a lost lease.
+	var row leaseRow
+	err = s.db.Query().Model(&leaseRow{}).
+		Where("workflow_id = ? AND runner_id = ?", workflowID, runnerID).
+		First(&row)
+	if err == nil {
+		return true, nil
+	}
+	if isNeatNotFound(err) {
+		return false, nil
+	}
+	return false, fmt.Errorf("failed to confirm renewed lease: %w", err)
 }
 
 // ReleaseLease implements LeaseStore.
@@ -263,7 +294,7 @@ func (s *NeatLeaseStore) UpsertRunner(r Runner) error {
 	if r.RunnerID == "" {
 		return fmt.Errorf("runner ID is required")
 	}
-	now := time.Now().UTC().Format(leaseTimeFormat)
+	now := formatPortableSQLTime(time.Now().UTC())
 	res, err := s.db.Query().Table(runnerTableName).
 		Where("runner_id = ?", r.RunnerID).
 		Update(map[string]interface{}{
@@ -278,13 +309,25 @@ func (s *NeatLeaseStore) UpsertRunner(r Runner) error {
 	if res.RowsAffected > 0 {
 		return nil
 	}
-	_, err = s.db.Query().Table(runnerTableName).InsertGetId(map[string]interface{}{
-		"runner_id":     r.RunnerID,
-		"hostname":      r.Hostname,
-		"version":       r.Version,
-		"last_seen":     now,
-		"running_count": r.RunningCount,
-	})
+	// MySQL reports zero affected rows when the heartbeat writes the same
+	// values within the stored one-second resolution. If the natural-key row
+	// is already present, the upsert has nothing left to do; do not fall
+	// through to a duplicate-key insert.
+	var existing runnerRow
+	lookupErr := s.db.Query().Model(&runnerRow{}).Where("runner_id = ?", r.RunnerID).First(&existing)
+	if lookupErr == nil {
+		return nil
+	}
+	if !isNeatNotFound(lookupErr) {
+		return fmt.Errorf("failed to confirm runner upsert: %w", lookupErr)
+	}
+	err = neatSQLInsert(
+		s.sqlDB,
+		s.driver,
+		runnerTableName,
+		[]string{"runner_id", "hostname", "version", "last_seen", "running_count"},
+		[]any{r.RunnerID, r.Hostname, r.Version, now, r.RunningCount},
+	)
 	if err != nil {
 		return fmt.Errorf("failed to insert runner: %w", err)
 	}
@@ -308,12 +351,6 @@ func (s *NeatLeaseStore) ListRunners() ([]Runner, error) {
 		})
 	}
 	return runners, nil
-}
-
-// isLeaseNotFound reports whether err represents a missing record —
-// mirrors flowadmin's isNotFound helper.
-func isLeaseNotFound(err error) bool {
-	return errors.Is(err, sql.ErrNoRows) || strings.Contains(err.Error(), "record not found")
 }
 
 // Compile-time check that NeatLeaseStore satisfies the engine contract.

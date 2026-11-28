@@ -93,3 +93,47 @@ func TestNeatLeaseStoreRunners(t *testing.T) {
 		t.Fatalf("leases: %v %v", err, leases)
 	}
 }
+
+// TestNeatLeaseStoreExistingReleasedShape verifies that tables created in the
+// released natural-key shape are adopted unchanged. In particular the insert
+// path must not require an id column that these tables never had.
+func TestNeatLeaseStoreExistingReleasedShape(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+
+	_, err = db.Exec(`CREATE TABLE node_workflow_leases (
+		workflow_id TEXT PRIMARY KEY,
+		runner_id TEXT NOT NULL,
+		expires_at TEXT NOT NULL,
+		generation INTEGER NOT NULL
+	)`)
+	if err != nil {
+		t.Fatalf("create released-shape lease table: %v", err)
+	}
+	_, err = db.Exec(`CREATE TABLE node_runners (
+		runner_id TEXT PRIMARY KEY,
+		hostname TEXT,
+		version TEXT,
+		last_seen TEXT,
+		running_count INTEGER
+	)`)
+	if err != nil {
+		t.Fatalf("create released-shape runner table: %v", err)
+	}
+
+	store, err := NewNeatLeaseStore(db)
+	if err != nil {
+		t.Fatalf("adopt released-shape lease tables: %v", err)
+	}
+	held, holder, err := store.ClaimLease("released-wf", "runner-released", time.Minute)
+	if err != nil || !held || holder != "" {
+		t.Fatalf("claim in released-shape table: held=%v holder=%q err=%v", held, holder, err)
+	}
+	if err := store.UpsertRunner(Runner{RunnerID: "runner-released", RunningCount: 1}); err != nil {
+		t.Fatalf("runner upsert in released-shape table: %v", err)
+	}
+}
