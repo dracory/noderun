@@ -159,8 +159,8 @@ type writeSetCrashTx struct {
 	controller *writeSetCrashController
 }
 
-func (w *writeSetCrashTx) ConfirmInboxClaim(workflowID string, seq int64, runnerID string, ttl time.Duration) (bool, error) {
-	confirmed, err := w.InboxWriteSet.ConfirmInboxClaim(workflowID, seq, runnerID, ttl)
+func (w *writeSetCrashTx) ConfirmInboxClaim(workflowID, id, runnerID string, ttl time.Duration) (bool, error) {
+	confirmed, err := w.InboxWriteSet.ConfirmInboxClaim(workflowID, id, runnerID, ttl)
 	if err != nil || !confirmed || !w.controller.crashConsumed.CompareAndSwap(false, true) {
 		return confirmed, err
 	}
@@ -434,7 +434,7 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 			if err := target.store.SaveInboxItem(item); err != nil {
 				t.Fatalf("seed source row: %v", err)
 			}
-			claimed, err := target.store.ClaimInboxItem(target.workflow, item.Seq, "runner-a", time.Hour)
+			claimed, err := target.store.ClaimInboxItem(target.workflow, item.ID, "runner-a", time.Hour)
 			if err != nil || !claimed {
 				t.Fatalf("initial claim: claimed=%v err=%v", claimed, err)
 			}
@@ -450,7 +450,7 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 			if err != nil {
 				t.Fatalf("begin write-set: %v", err)
 			}
-			confirmed, err := writeSet.ConfirmInboxClaim(target.workflow, item.Seq, "runner-a", 2*time.Hour)
+			confirmed, err := writeSet.ConfirmInboxClaim(target.workflow, item.ID, "runner-a", 2*time.Hour)
 			if err != nil || !confirmed {
 				t.Fatalf("confirm claim in write-set: confirmed=%v err=%v", confirmed, err)
 			}
@@ -478,7 +478,7 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 				t.Fatalf("claim update was not rolled back: before=%+v after=%+v", before, after)
 			}
 
-			if err := target.store.ReleaseInboxClaim(target.workflow, item.Seq, "runner-a"); err != nil {
+			if err := target.store.ReleaseInboxClaim(target.workflow, item.ID, "runner-a"); err != nil {
 				t.Fatalf("release rollback compensation: %v", err)
 			}
 			released, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Seq)
@@ -488,7 +488,7 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 			if released.Status != "pending" || released.ClaimedBy != "" {
 				t.Fatalf("release compensation did not reopen the row: %+v", released)
 			}
-			claimed, err = target.store.ClaimInboxItem(target.workflow, item.Seq, "runner-b", time.Minute)
+			claimed, err = target.store.ClaimInboxItem(target.workflow, item.ID, "runner-b", time.Minute)
 			if err != nil || !claimed {
 				t.Fatalf("runner-b immediate reclaim after release: claimed=%v err=%v", claimed, err)
 			}
@@ -511,7 +511,7 @@ func TestWriteSetAtomicCommitShape(t *testing.T) {
 			if err := target.store.SaveInboxItem(item); err != nil {
 				t.Fatalf("seed source row: %v", err)
 			}
-			claimed, err := target.store.ClaimInboxItem(target.workflow, item.Seq, "runner-a", time.Minute)
+			claimed, err := target.store.ClaimInboxItem(target.workflow, item.ID, "runner-a", time.Minute)
 			if err != nil || !claimed {
 				t.Fatalf("initial claim: claimed=%v err=%v", claimed, err)
 			}
@@ -529,11 +529,11 @@ func TestWriteSetAtomicCommitShape(t *testing.T) {
 					t.Fatalf("save downstream %d: %v", i, err)
 				}
 			}
-			confirmed, err := writeSet.ConfirmInboxClaim(target.workflow, item.Seq, "runner-a", time.Minute)
+			confirmed, err := writeSet.ConfirmInboxClaim(target.workflow, item.ID, "runner-a", time.Minute)
 			if err != nil || !confirmed {
 				t.Fatalf("confirm claim: confirmed=%v err=%v", confirmed, err)
 			}
-			if err := writeSet.DeleteInboxItem(target.workflow, item.Seq); err != nil {
+			if err := writeSet.DeleteInboxItem(target.workflow, item.ID); err != nil {
 				t.Fatalf("ack source: %v", err)
 			}
 			if err := writeSet.Commit(); err != nil {
@@ -576,7 +576,7 @@ func TestWriteSetPipelinedNextClaim(t *testing.T) {
 			if err := target.store.SaveInboxItem(source); err != nil {
 				t.Fatalf("seed source: %v", err)
 			}
-			claimed, err := target.store.ClaimInboxItem(target.workflow, source.Seq, "runner-a", time.Minute)
+			claimed, err := target.store.ClaimInboxItem(target.workflow, source.ID, "runner-a", time.Minute)
 			if err != nil || !claimed {
 				t.Fatalf("claim source: claimed=%v err=%v", claimed, err)
 			}
@@ -593,15 +593,15 @@ func TestWriteSetPipelinedNextClaim(t *testing.T) {
 			if err := writeSet.SaveInboxItem(next); err != nil {
 				t.Fatalf("insert next row: %v", err)
 			}
-			preclaimed, err := writeSet.ClaimInboxItem(target.workflow, next.Seq, "runner-a", time.Minute)
+			preclaimed, err := writeSet.ClaimInboxItem(target.workflow, next.ID, "runner-a", time.Minute)
 			if err != nil || !preclaimed {
 				t.Fatalf("pipeline next claim: preclaimed=%v err=%v", preclaimed, err)
 			}
-			confirmed, err := writeSet.ConfirmInboxClaim(target.workflow, source.Seq, "runner-a", time.Minute)
+			confirmed, err := writeSet.ConfirmInboxClaim(target.workflow, source.ID, "runner-a", time.Minute)
 			if err != nil || !confirmed {
 				t.Fatalf("confirm source claim: confirmed=%v err=%v", confirmed, err)
 			}
-			if err := writeSet.DeleteInboxItem(target.workflow, source.Seq); err != nil {
+			if err := writeSet.DeleteInboxItem(target.workflow, source.ID); err != nil {
 				t.Fatalf("ack source: %v", err)
 			}
 			if err := writeSet.Commit(); err != nil {
@@ -621,7 +621,7 @@ func TestWriteSetPipelinedNextClaim(t *testing.T) {
 			// The owner may re-claim without another ownership race; this is the
 			// safe fallback used if a commit response is ambiguous and the memory
 			// preclaim marker is cleared.
-			claimed, err = target.store.ClaimInboxItem(target.workflow, next.Seq, "runner-a", time.Minute)
+			claimed, err = target.store.ClaimInboxItem(target.workflow, next.ID, "runner-a", time.Minute)
 			if err != nil || !claimed {
 				t.Fatalf("owner re-claim of pipelined row: claimed=%v err=%v", claimed, err)
 			}

@@ -593,8 +593,8 @@ func RegisterNodeType(typeID string, factory func(Node, *Engine) (nodebase.NodeE
 type FakeDurableStore struct {
 	mu      sync.Mutex
 	nextSeq int64
-	rows    map[int64]DurableInboxItem // seq -> row, per workflow below
-	byWf    map[string][]int64         // workflowID -> seqs
+	rows    map[string]DurableInboxItem // id -> row, per workflow below
+	byWf    map[string][]string         // workflowID -> ids
 	saves   int
 	deletes int
 }
@@ -602,8 +602,8 @@ type FakeDurableStore struct {
 func NewFakeDurableStore() *FakeDurableStore {
 	return &FakeDurableStore{
 		nextSeq: 1,
-		rows:    map[int64]DurableInboxItem{},
-		byWf:    map[string][]int64{},
+		rows:    map[string]DurableInboxItem{},
+		byWf:    map[string][]string{},
 	}
 }
 
@@ -611,8 +611,8 @@ func (s *FakeDurableStore) LoadInbox(workflowID string) ([]DurableInboxItem, err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []DurableInboxItem
-	for _, seq := range s.byWf[workflowID] {
-		if row, ok := s.rows[seq]; ok {
+	for _, id := range s.byWf[workflowID] {
+		if row, ok := s.rows[id]; ok {
 			out = append(out, row)
 		}
 	}
@@ -623,21 +623,22 @@ func (s *FakeDurableStore) SaveInboxItem(item *DurableInboxItem) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	item.Seq = s.nextSeq
+	item.ID = fmt.Sprintf("fake-row-%d", s.nextSeq)
 	s.nextSeq++
 	row := *item
-	s.rows[row.Seq] = row
-	s.byWf[row.WorkflowID] = append(s.byWf[row.WorkflowID], row.Seq)
+	s.rows[row.ID] = row
+	s.byWf[row.WorkflowID] = append(s.byWf[row.WorkflowID], row.ID)
 	s.saves++
 	return nil
 }
 
-func (s *FakeDurableStore) DeleteInboxItem(workflowID string, seq int64) error {
+func (s *FakeDurableStore) DeleteInboxItem(workflowID, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.rows[seq]; !ok {
-		return fmt.Errorf("row %d not found", seq)
+	if _, ok := s.rows[id]; !ok {
+		return fmt.Errorf("row %s not found", id)
 	}
-	delete(s.rows, seq)
+	delete(s.rows, id)
 	s.deletes++
 	return nil
 }
@@ -645,8 +646,8 @@ func (s *FakeDurableStore) DeleteInboxItem(workflowID string, seq int64) error {
 func (s *FakeDurableStore) DeleteWorkflowInbox(workflowID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, seq := range s.byWf[workflowID] {
-		delete(s.rows, seq)
+	for _, id := range s.byWf[workflowID] {
+		delete(s.rows, id)
 	}
 	delete(s.byWf, workflowID)
 	return nil
@@ -656,8 +657,8 @@ func (s *FakeDurableStore) RowCount(workflowID string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
-	for _, seq := range s.byWf[workflowID] {
-		if _, ok := s.rows[seq]; ok {
+	for _, id := range s.byWf[workflowID] {
+		if _, ok := s.rows[id]; ok {
 			n++
 		}
 	}

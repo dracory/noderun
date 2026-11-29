@@ -50,13 +50,15 @@ import (
 // WorkflowEngine.InboxBackendFactory without touching the traversal.
 
 // InboxItem is one queued unit of work: a target node plus the payload
-// clone it will receive when executed. Seq carries the persisted row id
-// for claim-capable durable stores (0 = transient or already-acked on
+// clone it will receive when executed. ID carries the persisted row id
+// for claim-capable durable stores ("" = transient or already-acked on
 // dequeue): the engine passes it to inbox.ack after dispatch so the row
-// outlives mid-process crashes.
+// outlives mid-process crashes. Seq is the database-assigned ordering
+// value of that row (FIFO metadata only, never used for addressing).
 type InboxItem struct {
 	NodeID  string
 	Payload nodestore.MessageInterface
+	ID      string
 	Seq     int64
 }
 
@@ -270,9 +272,9 @@ func (b *inbox) close() {
 
 // ack deletes the persisted row for a fully-dispatched item when the
 // backend supports post-dispatch acks (claim-capable durable stores).
-func (b *inbox) ack(seq int64) error {
-	if a, ok := b.backend.(seqAcker); ok {
-		return a.Ack(seq)
+func (b *inbox) ack(id string) error {
+	if a, ok := b.backend.(inboxAcker); ok {
+		return a.Ack(id)
 	}
 	return nil
 }

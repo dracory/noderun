@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dracory/neat"
+	"github.com/dracory/neat/contracts/database/orm"
 	neatschema "github.com/dracory/neat/contracts/database/schema"
 
 	"github.com/dracory/nodestore"
@@ -33,9 +34,13 @@ import (
 //     'claimed' means "picked up but crashed mid-process" and is
 //     requeued on the next drain, distinct from never-touched 'pending'.
 //
-// Ordering: seq is the auto-increment id assigned at persist time, so
-// concurrent emit calls cannot reorder rows; loads order by seq and the
-// drain is per-node FIFO.
+// Identity and ordering: every row has a string primary key `id` — a
+// UUIDv7 generated client-side by neat's Create before the INSERT — plus
+// `seq`, a database-assigned monotonically increasing secondary column.
+// The row id addresses every claim, ack and release; seq exists only for
+// FIFO ordering so concurrent emit calls cannot reorder rows: loads order
+// by seq and the drain is per-node FIFO. The per-dialect seq mechanism is
+// described at the schema definition in migrate().
 //
 // Portability: claim expiry is stored as fixed-width UTC text and expiry
 // decisions are made in Go against the database clock probed through the
@@ -56,9 +61,11 @@ const (
 	inboxRowClaimed = "claimed"
 )
 
-// neatInboxRow is the database row for node_inbox_messages. The
-// auto-increment seq defines dequeue order per workflow.
+// neatInboxRow is the database row for node_inbox_messages. ID is the
+// UUIDv7 primary key assigned by neat's Create; the database-assigned seq
+// defines dequeue order per workflow.
 type neatInboxRow struct {
+	ID             string    `db:"id"`
 	Seq            int64     `db:"seq"`
 	WorkflowID     string    `db:"workflow_id"`
 	NodeID         string    `db:"node_id"`
@@ -168,6 +175,10 @@ type NeatInboxStore struct {
 	// reads remain concurrent. Client-server databases already provide
 	// concurrency control and do not use it.
 	writeSetMu sync.Mutex
+	// journal holds the resolved traveller-journal options (see
+	// travel_journal.go). Enabled=false means no journal rows are
+	// written; the schema exists regardless.
+	journal JournalOptions
 }
 
 func (s *NeatInboxStore) lockSQLiteWrite() bool {
@@ -206,30 +217,20 @@ func NewNeatInboxStore(sqlDB *sql.DB) (*NeatInboxStore, error) {
 	return s, nil
 }
 
-// migrate creates node_inbox_messages on first use and adds the claim
-// columns to tables created before they existed.
+// migrate creates node_inbox_messages on first use, upgrades tables
+// created in the released seq-primary-key shape to the id/seq shape, and
+// adds the claim columns to tables created before they existed.
 func (s *NeatInboxStore) migrate() error {
 	schema := s.db.Schema()
 	if !schema.HasTable(inboxMessagesTable) {
-		err := schema.Create(inboxMessagesTable, func(t neatschema.Blueprint) {
-			t.ID("seq")
-			t.String("workflow_id")
-			t.String("node_id")
-			t.Text("payload")
-			t.String("status")
-			t.String("claimed_by").Nullable()
-			// Claim timestamps are TEXT columns storing the
-			// 'YYYY-MM-DD HH:MM:SS' UTC layout. String-typed columns
-			// pass the value through verbatim (datetime columns would
-			// rebind it), and expiry comparisons are performed in Go
-			// against the probed database clock rather than as
-			// database-specific datetime arithmetic.
-			t.String("claimed_at").Nullable()
-			t.String("claim_expires_at").Nullable()
-			t.DateTime("enqueued_at").Nullable()
-			t.Index("workflow_id")
-		})
-		if err != nil {
+		if err := s.createInboxTable(); err != nil {
+			return err
+		}
+	} else if !schema.HasColumn(inboxMessagesTable, "id") {
+		// Released shape: `seq` was the auto-increment primary key and no
+		// id column existed. The migration preserves every row and its
+		// seq, then assigns each row a UUIDv7 id (see inbox_migration.go).
+		if err := s.migrateSeqPrimaryKeyShape(); err != nil {
 			return err
 		}
 	}
@@ -246,6 +247,11 @@ func (s *NeatInboxStore) migrate() error {
 			return err
 		}
 	}
+	// Journal tables are created unconditionally: the enable flag gates
+	// writes, not schema, so enabling the journal needs no migration.
+	if err := s.migrateJournalTables(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -253,7 +259,7 @@ func (s *NeatInboxStore) migrate() error {
 // compare-and-swap claim update. Nullability is preserved here so the update
 // predicate can distinguish NULL from an empty string.
 type neatInboxClaimState struct {
-	Seq            int64          `db:"seq"`
+	ID             string         `db:"id"`
 	WorkflowID     string         `db:"workflow_id"`
 	Status         sql.NullString `db:"status"`
 	ClaimedBy      sql.NullString `db:"claimed_by"`
@@ -303,27 +309,44 @@ func appendNullableStringPredicate(where string, args []any, column string, valu
 	return where + " AND " + column + " IS NULL", args
 }
 
-// readInboxClaimState reads through database/sql so sql.NullString preserves
-// the difference between NULL and empty values exactly. That nullability is
-// part of the compare-and-swap predicate used by ClaimInboxItem.
-func (s *NeatInboxStore) readInboxClaimState(workflowID string, seq int64) (neatInboxClaimState, error) {
-	return readInboxClaimStateUsing(s.sqlDB, s.driver, workflowID, seq)
+// scanNullString rebuilds the exact nullable form of a scanned text
+// value: a NULL cell arrives as a nil map entry, not an empty string.
+func scanNullString(v any) sql.NullString {
+	if s, ok := v.(string); ok {
+		return sql.NullString{String: s, Valid: true}
+	}
+	return sql.NullString{}
 }
 
-func readInboxClaimStateUsing(q neatSQLQueryable, driver, workflowID string, seq int64) (neatInboxClaimState, error) {
+func scanStringValue(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// readInboxClaimState reads through a raw row scan into a value map so
+// NULL and empty stay distinguishable exactly. That nullability is part
+// of the compare-and-swap predicate used by ClaimInboxItem.
+func readInboxClaimStateUsing(q orm.Query, driver, workflowID, id string) (neatInboxClaimState, error) {
 	var state neatInboxClaimState
-	selectStatement := "SELECT seq, workflow_id, status, claimed_by, claimed_at, claim_expires_at FROM " + inboxMessagesTable +
-		" WHERE seq = " + neatSQLPlaceholder(driver, 1) +
+	selectStatement := "SELECT id, workflow_id, status, claimed_by, claimed_at, claim_expires_at FROM " + inboxMessagesTable +
+		" WHERE id = " + neatSQLPlaceholder(driver, 1) +
 		" AND workflow_id = " + neatSQLPlaceholder(driver, 2)
-	err := q.QueryRow(selectStatement, seq, workflowID).Scan(
-		&state.Seq,
-		&state.WorkflowID,
-		&state.Status,
-		&state.ClaimedBy,
-		&state.ClaimedAt,
-		&state.ClaimExpiresAt,
-	)
-	return state, err
+	var scanned any
+	err := q.Raw(selectStatement, id, workflowID).Scan(&scanned)
+	if err != nil {
+		return state, err
+	}
+	row, ok := scanned.(map[string]any)
+	if !ok {
+		return state, fmt.Errorf("unexpected claim-state scan shape %T", scanned)
+	}
+	state.ID = scanStringValue(row["id"])
+	state.WorkflowID = scanStringValue(row["workflow_id"])
+	state.Status = scanNullString(row["status"])
+	state.ClaimedBy = scanNullString(row["claimed_by"])
+	state.ClaimedAt = scanNullString(row["claimed_at"])
+	state.ClaimExpiresAt = scanNullString(row["claim_expires_at"])
+	return state, nil
 }
 
 // inboxClaimAlreadyHeld reports whether the row is already claimed by
@@ -369,11 +392,12 @@ func (s *NeatInboxStore) loadInbox(workflowID, runnerID string) ([]DurableInboxI
 		if err != nil {
 			// A corrupt row must not wedge the queue — drop it, but
 			// surface the loss instead of deleting silently.
-			log.Printf("warning: dropping corrupt durable inbox row seq=%d for workflow %s: %v", row.Seq, workflowID, err)
-			_ = s.DeleteInboxItem(workflowID, row.Seq)
+			log.Printf("warning: dropping corrupt durable inbox row id=%s for workflow %s: %v", row.ID, workflowID, err)
+			_ = s.DeleteInboxItem(workflowID, row.ID)
 			continue
 		}
 		items = append(items, DurableInboxItem{
+			ID:         row.ID,
 			WorkflowID: row.WorkflowID,
 			NodeID:     row.NodeID,
 			Seq:        row.Seq,
@@ -399,9 +423,23 @@ func (s *NeatInboxStore) LoadInboxFor(workflowID, runnerID string) ([]DurableInb
 	return s.loadInbox(workflowID, runnerID)
 }
 
+// newInboxRow builds the insertable row for one durable item: id stays
+// empty so neat's Create pre-generates the UUIDv7, and seq stays zero so
+// the database assigns the monotonic ordering value.
+func newInboxRow(item *DurableInboxItem, payload string, enqueuedAt time.Time) *neatInboxRow {
+	return &neatInboxRow{
+		WorkflowID: item.WorkflowID,
+		NodeID:     item.NodeID,
+		Payload:    payload,
+		Status:     inboxRowPending,
+		EnqueuedAt: enqueuedAt.UTC(),
+	}
+}
+
 // SaveInboxItem implements DurableInboxStore: serializes the envelope
-// and inserts a 'pending' row; item.Seq is assigned from the
-// auto-increment id — that IS the seq-at-persist ordering key.
+// and inserts a 'pending' row through neat's Create, which pre-generates
+// the UUIDv7 row id. seq is omitted from the INSERT so the database
+// assigns the ordering value, then read back by id.
 func (s *NeatInboxStore) SaveInboxItem(item *DurableInboxItem) error {
 	locked := s.lockSQLiteWrite()
 	defer s.unlockSQLiteWrite(locked)
@@ -413,37 +451,59 @@ func (s *NeatInboxStore) SaveInboxItem(item *DurableInboxItem) error {
 	if enqueuedAt.IsZero() {
 		enqueuedAt = time.Now()
 	}
-	// The table's identity column is seq, not id. Insert through database/sql
-	// so PostgreSQL can return that real column explicitly; neat's generic
-	// InsertGetId hard-codes RETURNING id on PostgreSQL. Match neat's time
-	// binding contract as well: SQLite stores UTC datetime text while the
-	// client-server drivers receive a UTC time value.
-	enqueuedValue := any(enqueuedAt.UTC())
-	if s.driver == "sqlite" || s.driver == "turso" {
-		enqueuedValue = formatPortableSQLTime(enqueuedAt)
-	}
-	id, err := neatSQLInsertReturningID(
-		s.sqlDB,
-		s.driver,
-		inboxMessagesTable,
-		[]string{"workflow_id", "node_id", "payload", "status", "enqueued_at"},
-		[]any{item.WorkflowID, item.NodeID, raw, inboxRowPending, enqueuedValue},
-		"seq",
-	)
-	if err != nil {
+	row := newInboxRow(item, raw, enqueuedAt)
+	if err := s.db.Query().Model(&neatInboxRow{}).Omit("seq").Create(row); err != nil {
 		return fmt.Errorf("failed to persist inbox message: %w", err)
 	}
-	item.Seq = id
+	item.ID = row.ID
+	seq, err := s.inboxSeqByID(s.db.Query(), row.ID)
+	if err != nil {
+		return fmt.Errorf("failed to read assigned inbox seq: %w", err)
+	}
+	item.Seq = seq
+	// Journal the hop arrival on the same autocommit handle. A journal
+	// failure is reported but does not fail the hop itself.
+	if w := s.journalWriterFor(s.db.Query()); w != nil {
+		if err := w.journalArrive(item, enqueuedAt); err != nil {
+			log.Printf("warning: traveller journal arrival failed for inbox row %s: %v", item.ID, err)
+		}
+	}
 	return nil
 }
 
+// inboxSeqByID reads the database-assigned seq of the row neat just
+// created, inside whichever query handle the caller holds (the pool or a
+// write-set transaction).
+func (s *NeatInboxStore) inboxSeqByID(q orm.Query, id string) (int64, error) {
+	var scanned any
+	err := q.Raw("SELECT seq FROM "+inboxMessagesTable+" WHERE id = "+neatSQLPlaceholder(s.driver, 1), id).Scan(&scanned)
+	if err != nil {
+		return 0, err
+	}
+	row, ok := scanned.(map[string]any)
+	if !ok {
+		return 0, fmt.Errorf("unexpected seq scan shape %T", scanned)
+	}
+	switch v := row["seq"].(type) {
+	case int64:
+		return v, nil
+	case int:
+		return int64(v), nil
+	case float64:
+		return int64(v), nil
+	default:
+		return 0, fmt.Errorf("unexpected seq value type %T", row["seq"])
+	}
+}
+
 // execInboxClaimUpdate issues the compare-and-swap claim UPDATE against
-// either the pooled database handle or a transaction. The predicate preserves
-// the exact nullable state read before the update, so a concurrent claimant
-// makes the update affect zero rows instead of overwriting the winner.
-func execInboxClaimUpdate(q neatSQLQueryable, driver, workflowID string, seq int64, runnerID, claimedAt, expires string, state neatInboxClaimState) (sql.Result, error) {
-	where := "seq = ? AND workflow_id = ?"
-	args := []any{seq, workflowID}
+// either the pooled database handle or a write-set transaction. The
+// predicate preserves the exact nullable state read before the update, so
+// a concurrent claimant makes the update affect zero rows instead of
+// overwriting the winner.
+func execInboxClaimUpdate(q orm.Query, driver, workflowID, id, runnerID, claimedAt, expires string, state neatInboxClaimState) (int64, error) {
+	where := "id = ? AND workflow_id = ?"
+	args := []any{id, workflowID}
 	where, args = appendNullableStringPredicate(where, args, "status", state.Status)
 	where, args = appendNullableStringPredicate(where, args, "claimed_by", state.ClaimedBy)
 	where, args = appendNullableStringPredicate(where, args, "claimed_at", state.ClaimedAt)
@@ -453,7 +513,11 @@ func execInboxClaimUpdate(q neatSQLQueryable, driver, workflowID string, seq int
 		" SET status = ?, claimed_by = ?, claimed_at = ?, claim_expires_at = ? WHERE " + where
 	statement = neatSQLRebind(driver, statement)
 	args = append([]any{inboxRowClaimed, runnerID, claimedAt, expires}, args...)
-	return q.Exec(statement, args...)
+	res, err := q.Exec(statement, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected, nil
 }
 
 // claimInboxItemUsing is the shared compare-and-swap claim implementation.
@@ -462,11 +526,11 @@ func execInboxClaimUpdate(q neatSQLQueryable, driver, workflowID string, seq int
 // commit. The clock value is supplied by the caller so transaction-scoped
 // claims never probe through a potentially single-connection pool while the
 // transaction holds that connection.
-func claimInboxItemUsing(q neatSQLQueryable, driver string, now time.Time, workflowID string, seq int64, runnerID string, ttl time.Duration) (bool, error) {
+func claimInboxItemUsing(q orm.Query, driver string, now time.Time, workflowID, id, runnerID string, ttl time.Duration) (bool, error) {
 	expires := formatPortableSQLTime(now.Add(ttl))
 	claimedAt := formatPortableSQLTime(now)
 
-	state, err := readInboxClaimStateUsing(q, driver, workflowID, seq)
+	state, err := readInboxClaimStateUsing(q, driver, workflowID, id)
 	if isNeatNotFound(err) {
 		return false, nil
 	}
@@ -477,11 +541,11 @@ func claimInboxItemUsing(q neatSQLQueryable, driver string, now time.Time, workf
 		return false, nil
 	}
 
-	res, err := execInboxClaimUpdate(q, driver, workflowID, seq, runnerID, claimedAt, expires, state)
+	affected, err := execInboxClaimUpdate(q, driver, workflowID, id, runnerID, claimedAt, expires, state)
 	if err != nil {
 		return false, fmt.Errorf("failed to claim inbox message: %w", err)
 	}
-	if affected, affectedErr := res.RowsAffected(); affectedErr == nil && affected > 0 {
+	if affected > 0 {
 		return true, nil
 	}
 	if driver != "mysql" {
@@ -492,7 +556,7 @@ func claimInboxItemUsing(q neatSQLQueryable, driver string, now time.Time, workf
 	// same values. That happens for an owner re-claim inside the stored
 	// one-second timestamp resolution, so confirm the resulting ownership
 	// instead of mistaking the no-op write for a lost race.
-	state, err = readInboxClaimStateUsing(q, driver, workflowID, seq)
+	state, err = readInboxClaimStateUsing(q, driver, workflowID, id)
 	if isNeatNotFound(err) {
 		return false, nil
 	}
@@ -507,23 +571,23 @@ func claimInboxItemUsing(q neatSQLQueryable, driver string, now time.Time, workf
 // issues one atomic compare-and-swap UPDATE constrained to that exact state.
 // A concurrent claimant changes at least one constrained field, so the losing update
 // affects zero rows and never double-delivers.
-func (s *NeatInboxStore) ClaimInboxItem(workflowID string, seq int64, runnerID string, ttl time.Duration) (bool, error) {
+func (s *NeatInboxStore) ClaimInboxItem(workflowID, id, runnerID string, ttl time.Duration) (bool, error) {
 	locked := s.lockSQLiteWrite()
 	defer s.unlockSQLiteWrite(locked)
 	now, err := readDatabaseClock(s.sqlDB, s.clockProbe)
 	if err != nil {
 		return false, fmt.Errorf("failed to read database clock for inbox claim: %w", err)
 	}
-	return claimInboxItemUsing(s.sqlDB, s.driver, now, workflowID, seq, runnerID, ttl)
+	return claimInboxItemUsing(s.db.Query(), s.driver, now, workflowID, id, runnerID, ttl)
 }
 
 // DeleteInboxItem implements DurableInboxStore (the delivery ack).
-func (s *NeatInboxStore) DeleteInboxItem(workflowID string, seq int64) error {
+func (s *NeatInboxStore) DeleteInboxItem(workflowID, id string) error {
 	locked := s.lockSQLiteWrite()
 	defer s.unlockSQLiteWrite(locked)
 	if _, err := s.db.Query().Model(&neatInboxRow{}).
 		Where("workflow_id = ?", workflowID).
-		Where("seq = ?", seq).
+		Where("id = ?", id).
 		Delete(); err != nil {
 		return fmt.Errorf("failed to delete inbox message: %w", err)
 	}
@@ -539,6 +603,11 @@ func (s *NeatInboxStore) DeleteWorkflowInbox(workflowID string) error {
 		Where("workflow_id = ?", workflowID).
 		Delete(); err != nil {
 		return fmt.Errorf("failed to delete workflow inbox: %w", err)
+	}
+	// Retention cascade-on-delete: the workflow's journal history goes
+	// with its inbox.
+	if err := s.deleteWorkflowJournal(workflowID); err != nil {
+		return err
 	}
 	return nil
 }

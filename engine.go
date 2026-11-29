@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,10 +49,11 @@ type WorkflowEngine struct {
 	// stays deployed (triggers remain live) but new downstream deliveries
 	// are admitted into the durable backlog instead of dispatched.
 	paused map[string]bool
-	// pausedSeqs tracks the durable inbox rows admitted while paused.
-	// Tracking the exact seqs lets resume drain the pause backlog without
-	// duplicating rows still owned by pre-pause in-flight traversals.
-	pausedSeqs map[string]map[int64]bool
+	// pausedRowIDs tracks the durable inbox rows admitted while paused.
+	// Tracking the exact row ids lets resume drain the pause backlog
+	// without duplicating rows still owned by pre-pause in-flight
+	// traversals.
+	pausedRowIDs map[string]map[string]bool
 	// pausedMemory is the no-durable-store fallback backlog. It is
 	// process-local by necessity; durability requires DurableInboxStore.
 	pausedMemory map[string][]InboxItem
@@ -149,6 +151,22 @@ type WorkflowEngine struct {
 	// InboxDurable is DEPRECATED (superseded by durable-by-default):
 	// kept for config compatibility only, no longer consulted.
 	InboxDurable bool
+	// TravelJournal controls the Phase-1 traveller observability journal
+	// (message_instances, message_lineage_edges, message_travel_events).
+	// Enabled is the explicit engine-level switch: false writes no
+	// journal rows regardless of the tiers. EventTier selects
+	// granularity (minimal | lifecycle | verbose), PayloadTier payload
+	// capture (hash | on-change | full), Retention the bounded history
+	// window swept by SweepJournal (<=0 keeps the documented default).
+	// Per-workflow view overrides: "journalEnabled", "journalEventTier",
+	// "journalPayloadTier", "journalRetentionSeconds". Journaling is
+	// observability-only and changes no delivery semantics; it requires
+	// a journal-capable DurableInboxStore (NeatInboxStore).
+	// Wired in main by the consuming application.
+	TravelJournal JournalOptions
+	// travelJournalSweepAt throttles the retention sweep to at most
+	// once per hour per engine (unix nanos).
+	travelJournalSweepAt atomic.Int64
 	// MaxSteps is the engine-wide step quota: the maximum number of
 	// node executions a single message lineage may trigger before the
 	// traversal halts (runaway-loop guard). 0 falls back to
@@ -219,7 +237,7 @@ func NewWorkflowEngine() *WorkflowEngine {
 		stoppers:      make(map[string][]nodebase.Stopper),
 		flows:         make(map[string]nodestore.WorkflowInterface),
 		paused:        make(map[string]bool),
-		pausedSeqs:    make(map[string]map[int64]bool),
+		pausedRowIDs:  make(map[string]map[string]bool),
 		pausedMemory:  make(map[string][]InboxItem),
 		pauseLocks:    make(map[string]*sync.Mutex),
 		pending:       make(map[string]chan nodestore.MessageInterface),
@@ -490,7 +508,7 @@ func (e *WorkflowEngine) startRun(ctx context.Context, workflow nodestore.Workfl
 		// is carried through the redeploy and drained after activation.
 		pausedMemoryResume = append(pausedMemoryResume, e.pausedMemory[workflow.GetID()]...)
 		delete(e.pausedMemory, workflow.GetID())
-		delete(e.pausedSeqs, workflow.GetID())
+		delete(e.pausedRowIDs, workflow.GetID())
 	}
 	// Stamp the run's workflow id on every node here — the single-
 	// threaded point before activation and traversals fan out.
@@ -549,7 +567,7 @@ func (e *WorkflowEngine) StopWorkflow(workflowID string) error {
 		flow.SetPaused(false)
 	}
 	delete(e.paused, workflowID)
-	delete(e.pausedSeqs, workflowID)
+	delete(e.pausedRowIDs, workflowID)
 	delete(e.pausedMemory, workflowID)
 	delete(e.stoppers, workflowID)
 	delete(e.flows, workflowID)
@@ -655,7 +673,7 @@ func (e *WorkflowEngine) executeWorkflow(ctx context.Context, workflow nodestore
 				flow.SetPaused(false)
 			}
 			delete(e.paused, workflow.GetID())
-			delete(e.pausedSeqs, workflow.GetID())
+			delete(e.pausedRowIDs, workflow.GetID())
 			delete(e.pausedMemory, workflow.GetID())
 		}
 		e.runMu.Unlock()
@@ -1424,11 +1442,11 @@ func (e *WorkflowEngine) requeueDurable(ctx context.Context, workflow nodestore.
 			if rows[i].NodeID == ProblemQueueAutoNodeID {
 				continue
 			}
-			item := InboxItem{NodeID: rows[i].NodeID, Payload: rows[i].Payload}
+			item := InboxItem{NodeID: rows[i].NodeID, Payload: rows[i].Payload, Seq: rows[i].Seq}
 			if admitter, ok := inboxes.backend.(storedItemAdmitter); ok {
 				// The row stays persisted until its entry dequeues —
 				// a crash mid-drain re-queues the remainder.
-				admitter.AdmitStored(item, rows[i].Seq)
+				admitter.AdmitStored(item, rows[i].ID)
 				continue
 			}
 			// Backend without durable awareness (e.g. plain memory):
@@ -1437,7 +1455,7 @@ func (e *WorkflowEngine) requeueDurable(ctx context.Context, workflow nodestore.
 				e.EmitEvent(workflow.GetID(), rows[i].NodeID, "", "error", fmt.Sprintf("durable requeue failed: %v", err))
 				continue
 			}
-			_ = e.DurableInboxStore.DeleteInboxItem(workflow.GetID(), rows[i].Seq)
+			_ = e.DurableInboxStore.DeleteInboxItem(workflow.GetID(), rows[i].ID)
 		}
 	}, nil)
 }
@@ -1488,6 +1506,11 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 	inboxes := e.newInbox(workflowID, workflow)
 	defer inboxes.close()
 
+	// Traveller journal (Phase 1, observability only): resolves the
+	// engine/workflow options onto the store and tracks parked inputs
+	// for join lineage. Nil when disabled or the store cannot journal.
+	travel := e.newJournalRuntime(workflow)
+
 	// The step quota counts node EXECUTIONS, not messages — a
 	// legitimate fan-out enqueues many items but each still executes
 	// once, so only the runNode tally below can trip it.
@@ -1507,6 +1530,10 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		}
 	}
 
+	// lastOffer exposes the previous offer's admission outcome so the
+	// fan-out loop only journals emissions that were truly queued.
+	var lastOffer *offerResult
+
 	// offer enqueues one downstream message under the target node's
 	// inbox policy and reports drops/evictions to the event log and
 	// catch nodebase. Each offered clone is stamped with the current
@@ -1518,8 +1545,14 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				p.SetMetadata(map[string]interface{}{})
 			}
 			p.GetMetadata()[stepCountMetaKey] = executions
+			// With the journal on, every persisted hop needs a stable
+			// instance identity before the arrive row is written.
+			if travel != nil && p.GetID() == "" {
+				p.SetID(nodebase.GenerateID())
+			}
 		}
 		res, err := inboxes.offer(InboxItem{NodeID: nodeID, Payload: p})
+		lastOffer = &res
 		if err != nil {
 			err = fmt.Errorf("inbox enqueue failed for node %q: %w", nodeID, err)
 			report.record(err)
@@ -1596,7 +1629,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		writeSetActive := false
 		writeSetUnavailable := false
 		writeSetBlocked := len(inboxes.blocked)
-		if item.Seq > 0 {
+		if item.ID != "" {
 			if controller, ok := inboxes.backend.(sliceWriteSetController); ok && controller.WriteSetSupported() {
 				writeSet = controller
 				if err := writeSet.BeginWriteSet(ctx); err != nil {
@@ -1611,13 +1644,13 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		}
 
 		requeueConsumed := func() {
-			if item.Seq <= 0 {
+			if item.ID == "" {
 				return
 			}
 			if requeuer, ok := inboxes.backend.(interface {
-				RequeueWriteSetItem(InboxItem, int64)
+				RequeueWriteSetItem(InboxItem, string)
 			}); ok {
-				requeuer.RequeueWriteSetItem(item, item.Seq)
+				requeuer.RequeueWriteSetItem(item, item.ID)
 			}
 		}
 
@@ -1669,11 +1702,11 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				// enter the traversal-local waitlist. Remove the waitlist entries
 				// introduced by this rolled-back slice as well.
 				inboxes.blocked = inboxes.blocked[:writeSetBlocked]
-				if releaseErr := writeSet.ReleaseWriteSetClaim(item.Seq); releaseErr != nil {
+				if releaseErr := writeSet.ReleaseWriteSetClaim(item.ID); releaseErr != nil {
 					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "warn", fmt.Sprintf("inbox claim release after rollback failed: %v", releaseErr))
 				}
 				requeueConsumed()
-			} else if err := writeSet.CommitWriteSet(item.Seq); err != nil {
+			} else if err := writeSet.CommitWriteSet(item.ID, item.Seq); err != nil {
 				commitErr := fmt.Errorf("inbox write-set commit failed: %w", err)
 				report.record(commitErr)
 				e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", commitErr.Error())
@@ -1682,7 +1715,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				// but a successful commit also deleted the source row. The owner-
 				// constrained release is therefore safe in both cases and avoids a
 				// locally observed failure stranding the row until claim expiry.
-				if releaseErr := writeSet.ReleaseWriteSetClaim(item.Seq); releaseErr != nil {
+				if releaseErr := writeSet.ReleaseWriteSetClaim(item.ID); releaseErr != nil {
 					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "warn", fmt.Sprintf("inbox claim release after commit failure failed: %v", releaseErr))
 				}
 				requeueConsumed()
@@ -1691,7 +1724,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 			if writeSetUnavailable {
 				outcome.skipPostAck = true
 				if writeSet != nil {
-					if releaseErr := writeSet.ReleaseWriteSetClaim(item.Seq); releaseErr != nil {
+					if releaseErr := writeSet.ReleaseWriteSetClaim(item.ID); releaseErr != nil {
 						e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "warn", fmt.Sprintf("inbox claim release after begin failure failed: %v", releaseErr))
 					}
 				}
@@ -1739,8 +1772,8 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		// without write-set transactions. Transactional backends already
 		// acked inside the slice commit; write failures suppress this fallback
 		// so a consumed row is never deleted without its downstream write-set.
-		if item.Seq > 0 && !outcome.skipPostAck {
-			if err := inboxes.ack(item.Seq); err != nil {
+		if item.ID != "" && !outcome.skipPostAck {
+			if err := inboxes.ack(item.ID); err != nil {
 				e.EmitEvent(workflowID, item.NodeID, "", "error", fmt.Sprintf("inbox ack failed: %v", err))
 			}
 		}

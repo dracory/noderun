@@ -270,7 +270,7 @@ func arrangeClaimMatrix(t *testing.T, target *testDatabase, runnerIDs, nodeIDs [
 			if selected == nil {
 				t.Fatalf("no pending row available for runner %s node %s while arranging claim matrix", runnerID, nodeID)
 			}
-			claimed, err := target.store.ClaimInboxItem(target.workflow, selected.Seq, runnerID, freezeClaimTTL)
+			claimed, err := target.store.ClaimInboxItem(target.workflow, selected.ID, runnerID, freezeClaimTTL)
 			if err != nil {
 				t.Fatalf("arrange claim seq %d for runner %s node %s: %v", selected.Seq, runnerID, nodeID, err)
 			}

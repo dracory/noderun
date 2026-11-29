@@ -3,6 +3,7 @@ package noderunner_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -108,20 +109,20 @@ func TestResumeDeployedRestartsDeployedWorkflows(t *testing.T) {
 type memDurableStore struct {
 	mu     sync.Mutex
 	seq    int64
-	rows   map[int64]DurableInboxItem
-	byWfID map[string][]int64
+	rows   map[string]DurableInboxItem
+	byWfID map[string][]string
 }
 
 func newMemDurableStore() *memDurableStore {
-	return &memDurableStore{rows: map[int64]DurableInboxItem{}, byWfID: map[string][]int64{}}
+	return &memDurableStore{rows: map[string]DurableInboxItem{}, byWfID: map[string][]string{}}
 }
 
 func (s *memDurableStore) LoadInbox(workflowID string) ([]DurableInboxItem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []DurableInboxItem
-	for _, seq := range s.byWfID[workflowID] {
-		out = append(out, s.rows[seq])
+	for _, id := range s.byWfID[workflowID] {
+		out = append(out, s.rows[id])
 	}
 	return out, nil
 }
@@ -131,18 +132,19 @@ func (s *memDurableStore) SaveInboxItem(item *DurableInboxItem) error {
 	defer s.mu.Unlock()
 	s.seq++
 	item.Seq = s.seq
-	s.rows[s.seq] = *item
-	s.byWfID[item.WorkflowID] = append(s.byWfID[item.WorkflowID], s.seq)
+	item.ID = fmt.Sprintf("mem-row-%d", s.seq)
+	s.rows[item.ID] = *item
+	s.byWfID[item.WorkflowID] = append(s.byWfID[item.WorkflowID], item.ID)
 	return nil
 }
 
-func (s *memDurableStore) DeleteInboxItem(workflowID string, seq int64) error {
+func (s *memDurableStore) DeleteInboxItem(workflowID, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.rows, seq)
+	delete(s.rows, id)
 	list := s.byWfID[workflowID]
 	for i, v := range list {
-		if v == seq {
+		if v == id {
 			s.byWfID[workflowID] = append(list[:i], list[i+1:]...)
 			break
 		}
@@ -153,8 +155,8 @@ func (s *memDurableStore) DeleteInboxItem(workflowID string, seq int64) error {
 func (s *memDurableStore) DeleteWorkflowInbox(workflowID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, seq := range s.byWfID[workflowID] {
-		delete(s.rows, seq)
+	for _, id := range s.byWfID[workflowID] {
+		delete(s.rows, id)
 	}
 	delete(s.byWfID, workflowID)
 	return nil

@@ -72,11 +72,11 @@ func (e *WorkflowEngine) ResumeWorkflow(workflowID string) error {
 
 	workflow.SetPaused(false)
 	delete(e.paused, workflowID)
-	seqSet := make(map[int64]bool, len(e.pausedSeqs[workflowID]))
-	for seq := range e.pausedSeqs[workflowID] {
-		seqSet[seq] = true
+	idSet := make(map[string]bool, len(e.pausedRowIDs[workflowID]))
+	for id := range e.pausedRowIDs[workflowID] {
+		idSet[id] = true
 	}
-	delete(e.pausedSeqs, workflowID)
+	delete(e.pausedRowIDs, workflowID)
 	memoryItems := append([]InboxItem(nil), e.pausedMemory[workflowID]...)
 	delete(e.pausedMemory, workflowID)
 	ctx := e.runCtx[workflowID]
@@ -88,10 +88,10 @@ func (e *WorkflowEngine) ResumeWorkflow(workflowID string) error {
 
 	e.EmitEvent(workflowID, "", "", "info", "workflow resumed")
 
-	if len(seqSet) > 0 && e.DurableInboxStore != nil {
+	if len(idSet) > 0 && e.DurableInboxStore != nil {
 		var rows []DurableInboxItem
 		for _, row := range e.loadDurableInboxRows(workflow) {
-			if seqSet[row.Seq] {
+			if idSet[row.ID] {
 				rows = append(rows, row)
 			}
 		}
@@ -140,12 +140,12 @@ func (e *WorkflowEngine) notePausedDurableRows(workflowID string, rows []Durable
 	}
 	e.runMu.Lock()
 	defer e.runMu.Unlock()
-	if e.pausedSeqs[workflowID] == nil {
-		e.pausedSeqs[workflowID] = make(map[int64]bool, len(rows))
+	if e.pausedRowIDs[workflowID] == nil {
+		e.pausedRowIDs[workflowID] = make(map[string]bool, len(rows))
 	}
 	for _, row := range rows {
-		if row.Seq > 0 {
-			e.pausedSeqs[workflowID][row.Seq] = true
+		if row.ID != "" {
+			e.pausedRowIDs[workflowID][row.ID] = true
 		}
 	}
 }
@@ -231,10 +231,10 @@ func (e *WorkflowEngine) admitPausedDownstreamLocked(workflowID, fromNodeID stri
 			return fmt.Errorf("paused inbox persist failed for node %q: %w", item.NodeID, err)
 		}
 		e.runMu.Lock()
-		if e.pausedSeqs[workflowID] == nil {
-			e.pausedSeqs[workflowID] = map[int64]bool{}
+		if e.pausedRowIDs[workflowID] == nil {
+			e.pausedRowIDs[workflowID] = map[string]bool{}
 		}
-		e.pausedSeqs[workflowID][row.Seq] = true
+		e.pausedRowIDs[workflowID][row.ID] = true
 		e.runMu.Unlock()
 	}
 	if len(memoryItems) > 0 {

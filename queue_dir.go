@@ -6,6 +6,7 @@ import (
 	"github.com/dracory/nodebase"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,9 @@ type dirQueueFile struct {
 // DirQueueStore is a DurableInboxStore persisting every queued item as
 // its own JSON file in one directory. It additionally implements
 // itemReloader so the queue re-reads the file at release time.
+// The store's row identity (DurableInboxItem.ID) is the item's seq
+// rendered as a decimal string — the file-based store has no UUID
+// column; that contract belongs to the SQL table.
 //
 // Storage goes through the nodebase.Fs seam (task remote_fs): a
 // local path uses the os adapter, an sftp:// or ftp:// locator uses the
@@ -228,6 +232,10 @@ func (s *DirQueueStore) writeItem(f dirQueueFile) error {
 // nothing matches.
 // Callers must hold s.mu.
 func (s *DirQueueStore) pathForSeq(seq int64) string {
+	return s.pathForSeqValue(seq)
+}
+
+func (s *DirQueueStore) pathForSeqValue(seq int64) string {
 	entries, err := s.fs.List(s.dir)
 	if err != nil {
 		return ""
@@ -250,6 +258,19 @@ func (s *DirQueueStore) pathForSeq(seq int64) string {
 	return ""
 }
 
+// dirItemID renders the row identity of a dir-stored item: its seq as
+// a decimal string. It is only ever handed back to this store.
+func dirItemID(seq int64) string {
+	return strconv.FormatInt(seq, 10)
+}
+
+// dirItemSeq parses an id produced by dirItemID. A malformed id can only
+// come from a caller passing a foreign row id; it resolves to no item.
+func dirItemSeq(id string) (int64, bool) {
+	seq, err := strconv.ParseInt(id, 10, 64)
+	return seq, err == nil
+}
+
 // LoadInbox implements DurableInboxStore: scan the dir, return items
 // in seq order. Files removed externally simply do not appear.
 func (s *DirQueueStore) LoadInbox(workflowID string) ([]DurableInboxItem, error) {
@@ -261,6 +282,7 @@ func (s *DirQueueStore) LoadInbox(workflowID string) ([]DurableInboxItem, error)
 	out := make([]DurableInboxItem, 0, len(items))
 	for _, it := range items {
 		out = append(out, DurableInboxItem{
+			ID:         dirItemID(it.Seq),
 			WorkflowID: workflowID,
 			NodeID:     it.NodeID,
 			Seq:        it.Seq,
@@ -297,15 +319,20 @@ func (s *DirQueueStore) SaveInboxItem(item *DurableInboxItem) error {
 		return err
 	}
 	s.nextSeq++
+	item.ID = dirItemID(f.Seq)
 	item.Seq = f.Seq
 	item.EnqueuedAt = at
 	return nil
 }
 
 // DeleteInboxItem implements DurableInboxStore: removes the file whose
-// body seq matches. A file already gone (external delete) is not an
-// error — the files are advisory.
-func (s *DirQueueStore) DeleteInboxItem(workflowID string, seq int64) error {
+// body seq matches the id. A file already gone (external delete) is not
+// an error — the files are advisory.
+func (s *DirQueueStore) DeleteInboxItem(workflowID, id string) error {
+	seq, ok := dirItemSeq(id)
+	if !ok {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	path := s.pathForSeq(seq)
@@ -342,7 +369,11 @@ func (s *DirQueueStore) DeleteWorkflowInbox(workflowID string) error {
 // release time so external edits are delivered. Returns an error when
 // the file no longer exists or cannot be parsed — the queue treats
 // that as "externally removed" and drops the entry.
-func (s *DirQueueStore) LoadInboxItem(workflowID string, seq int64) (*DurableInboxItem, error) {
+func (s *DirQueueStore) LoadInboxItem(workflowID, id string) (*DurableInboxItem, error) {
+	seq, ok := dirItemSeq(id)
+	if !ok {
+		return nil, fmt.Errorf("queue item %q is not a dir-store id", id)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	path := s.pathForSeq(seq)
@@ -358,6 +389,7 @@ func (s *DirQueueStore) LoadInboxItem(workflowID string, seq int64) (*DurableInb
 		return nil, fmt.Errorf("queue item %d is corrupt: %w", seq, err)
 	}
 	return &DurableInboxItem{
+		ID:         dirItemID(it.Seq),
 		WorkflowID: workflowID,
 		NodeID:     it.NodeID,
 		Seq:        it.Seq,
@@ -372,7 +404,7 @@ func (s *DirQueueStore) LoadInboxItem(workflowID string, seq int64) (*DurableInb
 // payload. Stores that cannot (the SQL inbox) deliver the payload
 // snapshotted at enqueue/arm.
 type itemReloader interface {
-	LoadInboxItem(workflowID string, seq int64) (*DurableInboxItem, error)
+	LoadInboxItem(workflowID, id string) (*DurableInboxItem, error)
 }
 
 // reloadEntryPayload refreshes entry.payload from the store when it
@@ -384,10 +416,10 @@ func (q *Queue) reloadEntryPayload(entry *queueEntry) (bool, error) {
 		return false, err
 	}
 	rl, ok := store.(itemReloader)
-	if !ok || entry.seq <= 0 {
+	if !ok || entry.id == "" {
 		return true, nil
 	}
-	item, err := rl.LoadInboxItem(q.workflowID, entry.seq)
+	item, err := rl.LoadInboxItem(q.workflowID, entry.id)
 	if err != nil {
 		return false, nil
 	}

@@ -101,7 +101,7 @@ func TestNeatInboxStoreExpiryUsesDatabaseClockProbe(t *testing.T) {
 			t.Fatalf("save additional inbox item %s: %v", id, err)
 		}
 	}
-	claimed, err := store.ClaimInboxItem(item.WorkflowID, item.Seq, "runner-a", time.Hour)
+	claimed, err := store.ClaimInboxItem(item.WorkflowID, item.ID, "runner-a", time.Hour)
 	if err != nil || !claimed {
 		t.Fatalf("initial claim: claimed=%v err=%v", claimed, err)
 	}
@@ -125,7 +125,7 @@ func TestNeatInboxStoreExpiryUsesDatabaseClockProbe(t *testing.T) {
 	if got := probeCalls - probesBeforeLoad; got != 1 {
 		t.Fatalf("load probe calls = %d, want exactly 1 for the multi-row drain batch", got)
 	}
-	claimed, err = store.ClaimInboxItem(item.WorkflowID, item.Seq, "runner-b", time.Hour)
+	claimed, err = store.ClaimInboxItem(item.WorkflowID, item.ID, "runner-b", time.Hour)
 	if err != nil {
 		t.Fatalf("rival claim before probed expiry: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestNeatInboxStoreExpiryUsesDatabaseClockProbe(t *testing.T) {
 	if !foundExpired {
 		t.Fatal("expired row absent after the probed database clock passed its TTL")
 	}
-	claimed, err = store.ClaimInboxItem(item.WorkflowID, item.Seq, "runner-b", time.Hour)
+	claimed, err = store.ClaimInboxItem(item.WorkflowID, item.ID, "runner-b", time.Hour)
 	if err != nil || !claimed {
 		t.Fatalf("rival takeover after probed expiry: claimed=%v err=%v", claimed, err)
 	}

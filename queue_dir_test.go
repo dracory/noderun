@@ -341,7 +341,7 @@ func TestQueueDirCorruptAndTmpSkipped(t *testing.T) {
 	if err := os.Rename(filepath.Join(dir, goodName), filepath.Join(dir, "renamed.json")); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DeleteInboxItem("wf", good.Seq); err != nil {
+	if err := store.DeleteInboxItem("wf", good.ID); err != nil {
 		t.Fatalf("delete by body seq failed: %v", err)
 	}
 	items, err = store.LoadInbox("wf")
@@ -415,7 +415,7 @@ func TestQueueDirSharedDirStoreIsolation(t *testing.T) {
 
 	// The seqs collide, so B's re-read of "seq 1" must resolve to B's
 	// own file — never to A's file with the same seq.
-	gotB, err := qb.LoadInboxItem("wf", itemB.Seq)
+	gotB, err := qb.LoadInboxItem("wf", itemB.ID)
 	if err != nil || fmt.Sprint(gotB.Payload.GetPayload()) != "for-b" {
 		t.Fatalf("B must re-read its own file, got %v err %v", gotB, err)
 	}
@@ -424,7 +424,7 @@ func TestQueueDirSharedDirStoreIsolation(t *testing.T) {
 	}
 
 	// A deleting by the colliding seq removes only its own file.
-	if err := qa.DeleteInboxItem("wf", itemA.Seq); err != nil {
+	if err := qa.DeleteInboxItem("wf", itemA.ID); err != nil {
 		t.Fatalf("delete A failed: %v", err)
 	}
 	files := dirItemFiles(t, dir)

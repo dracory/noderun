@@ -346,6 +346,7 @@ func (l *processingLog) completedAfterCount(messageIDs []string, after time.Time
 }
 
 type inboxRowState struct {
+	ID        string
 	Seq       int64
 	NodeID    string
 	Status    string
@@ -357,7 +358,7 @@ type inboxRowState struct {
 // optionally filtered to one lifecycle status. The payload envelope is
 // decoded only for its message ID; no node execution state is inferred.
 func loadInboxRowStates(db *sql.DB, dialect, workflowID, status string) ([]inboxRowState, error) {
-	query := "SELECT seq, node_id, status, claimed_by, payload FROM node_inbox_messages WHERE workflow_id = " + placeholder(dialect, 1)
+	query := "SELECT id, seq, node_id, status, claimed_by, payload FROM node_inbox_messages WHERE workflow_id = " + placeholder(dialect, 1)
 	args := []interface{}{workflowID}
 	if status != "" {
 		query += " AND status = " + placeholder(dialect, 2)
@@ -376,7 +377,7 @@ func loadInboxRowStates(db *sql.DB, dialect, workflowID, status string) ([]inbox
 		var row inboxRowState
 		var claimedBy sql.NullString
 		var payload string
-		if err := sqlRows.Scan(&row.Seq, &row.NodeID, &row.Status, &claimedBy, &payload); err != nil {
+		if err := sqlRows.Scan(&row.ID, &row.Seq, &row.NodeID, &row.Status, &claimedBy, &payload); err != nil {
 			return nil, err
 		}
 		if claimedBy.Valid {
@@ -458,7 +459,7 @@ func claimWorker(options workerOptions) error {
 			if options.stop.Load() {
 				return errSimulatedCrash
 			}
-			claimed, err := options.store.ClaimInboxItem(options.workflowID, row.Seq, options.runnerID, options.claimTTL)
+			claimed, err := options.store.ClaimInboxItem(options.workflowID, row.ID, options.runnerID, options.claimTTL)
 			if err != nil {
 				return fmt.Errorf("runner %s claim seq %d: %w", options.runnerID, row.Seq, err)
 			}
@@ -487,7 +488,7 @@ func claimWorker(options workerOptions) error {
 				// the acknowledgement models a crash in the post-process/pre-ack gap.
 				return errSimulatedCrash
 			}
-			if err := options.store.DeleteInboxItem(options.workflowID, row.Seq); err != nil {
+			if err := options.store.DeleteInboxItem(options.workflowID, row.ID); err != nil {
 				return fmt.Errorf("runner %s ack seq %d: %w", options.runnerID, row.Seq, err)
 			}
 			options.log.ack(token)

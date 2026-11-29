@@ -33,7 +33,7 @@ func seedWriteSetRow(t *testing.T, store *NeatInboxStore, workflowID, nodeID, me
 func TestInboxWriteSetCommit(t *testing.T) {
 	store := neatInboxTestStore(t)
 	source := seedWriteSetRow(t, store, "wf", "source", "source-message")
-	claimed, err := store.ClaimInboxItem("wf", source.Seq, "runner-a", time.Minute)
+	claimed, err := store.ClaimInboxItem("wf", source.ID, "runner-a", time.Minute)
 	if err != nil || !claimed {
 		t.Fatalf("claim source: claimed=%v err=%v", claimed, err)
 	}
@@ -51,11 +51,11 @@ func TestInboxWriteSetCommit(t *testing.T) {
 	if err := writeSet.SaveInboxItem(downstream); err != nil {
 		t.Fatalf("write downstream row: %v", err)
 	}
-	confirmed, err := writeSet.ConfirmInboxClaim("wf", source.Seq, "runner-a", time.Minute)
+	confirmed, err := writeSet.ConfirmInboxClaim("wf", source.ID, "runner-a", time.Minute)
 	if err != nil || !confirmed {
 		t.Fatalf("confirm claim: confirmed=%v err=%v", confirmed, err)
 	}
-	if err := writeSet.DeleteInboxItem("wf", source.Seq); err != nil {
+	if err := writeSet.DeleteInboxItem("wf", source.ID); err != nil {
 		t.Fatalf("ack source row: %v", err)
 	}
 	if err := writeSet.Commit(); err != nil {
@@ -82,7 +82,7 @@ func TestInboxWriteSetCommit(t *testing.T) {
 func TestInboxWriteSetRollbackReleasesNoRows(t *testing.T) {
 	store := neatInboxTestStore(t)
 	source := seedWriteSetRow(t, store, "wf", "source", "source-message")
-	claimed, err := store.ClaimInboxItem("wf", source.Seq, "runner-a", time.Minute)
+	claimed, err := store.ClaimInboxItem("wf", source.ID, "runner-a", time.Minute)
 	if err != nil || !claimed {
 		t.Fatalf("claim source: claimed=%v err=%v", claimed, err)
 	}
@@ -121,7 +121,7 @@ func TestInboxWriteSetRollbackReleasesNoRows(t *testing.T) {
 	if len(rows) != 1 || rows[0].Seq != source.Seq || rows[0].NodeID != "source" {
 		t.Fatalf("rollback lost or duplicated the source row: %+v", rows)
 	}
-	if err := store.ReleaseInboxClaim("wf", source.Seq, "runner-a"); err != nil {
+	if err := store.ReleaseInboxClaim("wf", source.ID, "runner-a"); err != nil {
 		t.Fatalf("release claim compensation: %v", err)
 	}
 	rows, err = store.LoadInboxFor("wf", "runner-b")
@@ -139,16 +139,16 @@ func TestInboxWriteSetRollbackReleasesNoRows(t *testing.T) {
 func TestInboxWriteSetRejectsWrongOwner(t *testing.T) {
 	store := neatInboxTestStore(t)
 	source := seedWriteSetRow(t, store, "wf", "source", "source-message")
-	claimed, err := store.ClaimInboxItem("wf", source.Seq, "runner-a", time.Minute)
+	claimed, err := store.ClaimInboxItem("wf", source.ID, "runner-a", time.Minute)
 	if err != nil || !claimed {
 		t.Fatalf("claim source: claimed=%v err=%v", claimed, err)
 	}
 	// Simulate the lease takeover by manually reopening and claiming the row
 	// for runner-b before runner-a reaches its short write-set transaction.
-	if err := store.ReleaseInboxClaim("wf", source.Seq, "runner-a"); err != nil {
+	if err := store.ReleaseInboxClaim("wf", source.ID, "runner-a"); err != nil {
 		t.Fatalf("release for takeover setup: %v", err)
 	}
-	claimed, err = store.ClaimInboxItem("wf", source.Seq, "runner-b", time.Minute)
+	claimed, err = store.ClaimInboxItem("wf", source.ID, "runner-b", time.Minute)
 	if err != nil || !claimed {
 		t.Fatalf("runner-b takeover: claimed=%v err=%v", claimed, err)
 	}
@@ -165,7 +165,7 @@ func TestInboxWriteSetRejectsWrongOwner(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write downstream row: %v", err)
 	}
-	confirmed, err := writeSet.ConfirmInboxClaim("wf", source.Seq, "runner-a", time.Minute)
+	confirmed, err := writeSet.ConfirmInboxClaim("wf", source.ID, "runner-a", time.Minute)
 	if err == nil && confirmed {
 		t.Fatal("stale runner confirmed a claim owned by another runner")
 	}
@@ -209,9 +209,10 @@ func TestDurableBackendPipelinesNextClaim(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("load seeded source: rows=%d err=%v", len(rows), err)
 	}
+	sourceID := rows[0].ID
 	sourceSeq := rows[0].Seq
 	item, ok, err := backend.Dequeue()
-	if err != nil || !ok || item.Seq != sourceSeq {
+	if err != nil || !ok || item.ID != sourceID {
 		t.Fatalf("dequeue source: item=%+v ok=%v err=%v", item, ok, err)
 	}
 	if err := controller.BeginWriteSet(context.Background()); err != nil {
@@ -220,7 +221,7 @@ func TestDurableBackendPipelinesNextClaim(t *testing.T) {
 	if err := backend.Enqueue(InboxItem{NodeID: "next", Payload: nodestore.NewMessage().SetID("next")}); err != nil {
 		t.Fatalf("enqueue next in write-set: %v", err)
 	}
-	if err := controller.CommitWriteSet(sourceSeq); err != nil {
+	if err := controller.CommitWriteSet(sourceID, sourceSeq); err != nil {
 		t.Fatalf("commit write-set: %v", err)
 	}
 	if err := db.Close(); err != nil {
@@ -242,7 +243,7 @@ type claimantSetterForTest interface {
 type writeSetControllerForTest interface {
 	WriteSetSupported() bool
 	BeginWriteSet(context.Context) error
-	CommitWriteSet(int64) error
+	CommitWriteSet(string, int64) error
 	RollbackWriteSet() error
-	ReleaseWriteSetClaim(int64) error
+	ReleaseWriteSetClaim(string) error
 }

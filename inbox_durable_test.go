@@ -48,7 +48,7 @@ func TestDurableBackendWriteThrough(t *testing.T) {
 }
 
 // TestDurableBackendAdmitStored verifies a surviving row re-enters the
-// queue by seq and is deleted — not re-inserted — on dequeue.
+// queue by id and is deleted — not re-inserted — on dequeue.
 func TestDurableBackendAdmitStored(t *testing.T) {
 	store := NewFakeDurableStore()
 	store.Seed("wf", "d", "old")
@@ -58,7 +58,7 @@ func TestDurableBackendAdmitStored(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("load failed: %v (%d rows)", err, len(rows))
 	}
-	backend.AdmitStored(InboxItem{NodeID: rows[0].NodeID, Payload: rows[0].Payload}, rows[0].Seq)
+	backend.AdmitStored(InboxItem{NodeID: rows[0].NodeID, Payload: rows[0].Payload}, rows[0].ID)
 
 	got, ok, err := backend.(InboxBackend).Dequeue()
 	if err != nil || !ok || got.Payload.GetPayload() != "old" {

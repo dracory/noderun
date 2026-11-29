@@ -208,13 +208,13 @@ func TestDirQueueStoreOverRemoteFs(t *testing.T) {
 	for name := range mem.files {
 		mem.files[name] = []byte(edited)
 	}
-	reloaded, err := store.LoadInboxItem("w1", 1)
+	reloaded, err := store.LoadInboxItem("w1", item.ID)
 	if err != nil || reloaded.Payload.GetPayload() != "edited" {
 		t.Fatalf("LoadInboxItem = %v, %v", reloaded, err)
 	}
 
 	// Delete drops the remote file.
-	if err := store.DeleteInboxItem("w1", 1); err != nil {
+	if err := store.DeleteInboxItem("w1", item.ID); err != nil {
 		t.Fatalf("DeleteInboxItem: %v", err)
 	}
 	entries, _ = mem.List("/remote/q")

@@ -2,10 +2,11 @@ package noderunner
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/dracory/neat/contracts/database/orm"
 )
 
 // InboxWriteSet is the transaction-scoped write side of one processing
@@ -15,9 +16,15 @@ import (
 // downstream inbox rows, deletes the consumed row, then commits.
 type InboxWriteSet interface {
 	SaveInboxItem(item *DurableInboxItem) error
-	ClaimInboxItem(workflowID string, seq int64, runnerID string, ttl time.Duration) (bool, error)
-	ConfirmInboxClaim(workflowID string, seq int64, runnerID string, ttl time.Duration) (bool, error)
-	DeleteInboxItem(workflowID string, seq int64) error
+	ClaimInboxItem(workflowID, id, runnerID string, ttl time.Duration) (bool, error)
+	ConfirmInboxClaim(workflowID, id, runnerID string, ttl time.Duration) (bool, error)
+	DeleteInboxItem(workflowID, id string) error
+	// RecordJournalSlice writes the traveller-journal rows for this
+	// slice (claim receipt, departed events, lineage edges, outcome)
+	// inside the same transaction, so journal history shares the
+	// write-set's atomicity. A journal failure aborts the slice the
+	// same way an inbox write failure does.
+	RecordJournalSlice(slice *JournalSlice) error
 	Commit() error
 	Rollback() error
 }
@@ -28,9 +35,14 @@ type InboxWriteSetStore interface {
 	BeginInboxWriteSet(ctx context.Context) (InboxWriteSet, error)
 }
 
+// neatInboxWriteSet binds the write-set to neat's transaction-scoped query
+// handle so downstream rows go through the same neat Create (UUIDv7
+// pre-generation included) as autocommit saves. Raw statements that the
+// compare-and-swap predicates still need run through the same handle's
+// Exec/Raw+Scan, rebound to the dialect's placeholders first.
 type neatInboxWriteSet struct {
 	store      *NeatInboxStore
-	tx         *sql.Tx
+	tx         orm.Query
 	now        time.Time
 	done       bool
 	serialized bool
@@ -50,14 +62,14 @@ func (s *NeatInboxStore) BeginInboxWriteSet(ctx context.Context) (InboxWriteSet,
 	}
 	// Probe before opening the transaction. Besides keeping the read-only clock
 	// probe outside the write-set, this avoids a single-connection SQLite pool
-	// deadlock: once BeginTx checkout out the only connection, a probe through
-	// the pool would wait forever for a second connection.
+	// deadlock: once the transaction checks out the only connection, a probe
+	// through the pool would wait forever for a second connection.
 	now, err := readDatabaseClock(s.sqlDB, s.clockProbe)
 	if err != nil {
 		unlockOnError()
 		return nil, fmt.Errorf("failed to read database clock for inbox write-set: %w", err)
 	}
-	tx, err := s.sqlDB.BeginTx(ctx, nil)
+	tx, err := s.db.Query().Begin()
 	if err != nil {
 		unlockOnError()
 		return nil, fmt.Errorf("begin inbox write-set transaction: %w", err)
@@ -79,7 +91,9 @@ func (w *neatInboxWriteSet) ensureOpen() error {
 	return nil
 }
 
-// SaveInboxItem is the transaction-scoped form of NeatInboxStore.SaveInboxItem.
+// SaveInboxItem is the transaction-scoped form of NeatInboxStore.SaveInboxItem:
+// neat's Create pre-generates the UUIDv7 id inside the transaction, and the
+// database-assigned seq is read back on the same handle.
 func (w *neatInboxWriteSet) SaveInboxItem(item *DurableInboxItem) error {
 	if err := w.ensureOpen(); err != nil {
 		return err
@@ -92,30 +106,43 @@ func (w *neatInboxWriteSet) SaveInboxItem(item *DurableInboxItem) error {
 	if enqueuedAt.IsZero() {
 		enqueuedAt = time.Now()
 	}
-	enqueuedValue := any(enqueuedAt.UTC())
-	if w.store.driver == "sqlite" || w.store.driver == "turso" {
-		enqueuedValue = formatPortableSQLTime(enqueuedAt)
-	}
-	id, err := neatSQLInsertReturningID(
-		w.tx,
-		w.store.driver,
-		inboxMessagesTable,
-		[]string{"workflow_id", "node_id", "payload", "status", "enqueued_at"},
-		[]any{item.WorkflowID, item.NodeID, raw, inboxRowPending, enqueuedValue},
-		"seq",
-	)
-	if err != nil {
+	row := newInboxRow(item, raw, enqueuedAt)
+	if err := w.tx.Model(&neatInboxRow{}).Omit("seq").Create(row); err != nil {
 		return fmt.Errorf("failed to persist inbox message in write-set: %w", err)
 	}
-	item.Seq = id
+	item.ID = row.ID
+	seq, err := w.store.inboxSeqByID(w.tx, row.ID)
+	if err != nil {
+		return fmt.Errorf("failed to read assigned inbox seq in write-set: %w", err)
+	}
+	item.Seq = seq
+	// Journal the hop arrival inside the same transaction: a journal
+	// write failure aborts the slice exactly like an inbox failure.
+	if jw := w.store.journalWriterFor(w.tx); jw != nil {
+		if err := jw.journalArrive(item, enqueuedAt); err != nil {
+			return fmt.Errorf("failed to journal inbox arrival in write-set: %w", err)
+		}
+	}
 	return nil
+}
+
+// RecordJournalSlice implements the journal half of the slice commit.
+func (w *neatInboxWriteSet) RecordJournalSlice(slice *JournalSlice) error {
+	if err := w.ensureOpen(); err != nil {
+		return err
+	}
+	jw := w.store.journalWriterFor(w.tx)
+	if jw == nil || slice == nil {
+		return nil
+	}
+	return jw.recordSlice(slice)
 }
 
 // ClaimInboxItem is the transaction-scoped compare-and-swap claim used for
 // pipelined claims: while committing slice N, the backend may pre-claim the
 // next queued row for the same runner. The transaction commits before that
 // next row is executed, so user processing still never holds a database lock.
-func (w *neatInboxWriteSet) ClaimInboxItem(workflowID string, seq int64, runnerID string, ttl time.Duration) (bool, error) {
+func (w *neatInboxWriteSet) ClaimInboxItem(workflowID, id, runnerID string, ttl time.Duration) (bool, error) {
 	if err := w.ensureOpen(); err != nil {
 		return false, err
 	}
@@ -123,7 +150,7 @@ func (w *neatInboxWriteSet) ClaimInboxItem(workflowID string, seq int64, runnerI
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	return claimInboxItemUsing(w.tx, w.store.driver, now, workflowID, seq, runnerID, ttl)
+	return claimInboxItemUsing(w.tx, w.store.driver, now, workflowID, id, runnerID, ttl)
 }
 
 // ConfirmInboxClaim verifies that runnerID still owns the claimed row and
@@ -131,12 +158,12 @@ func (w *neatInboxWriteSet) ClaimInboxItem(workflowID string, seq int64, runnerI
 // almost always invisible because the ack delete follows in the same commit;
 // its real purpose is the ownership-guarded row lock and the compare-and-swap
 // proof that no rival claimant took the row while user code executed.
-func (w *neatInboxWriteSet) ConfirmInboxClaim(workflowID string, seq int64, runnerID string, ttl time.Duration) (bool, error) {
+func (w *neatInboxWriteSet) ConfirmInboxClaim(workflowID, id, runnerID string, ttl time.Duration) (bool, error) {
 	if err := w.ensureOpen(); err != nil {
 		return false, err
 	}
-	if workflowID == "" || runnerID == "" || seq <= 0 {
-		return false, fmt.Errorf("workflowID, runnerID and positive seq are required")
+	if workflowID == "" || runnerID == "" || id == "" {
+		return false, fmt.Errorf("workflowID, runnerID and id are required")
 	}
 	now := w.now
 	if now.IsZero() {
@@ -145,40 +172,44 @@ func (w *neatInboxWriteSet) ConfirmInboxClaim(workflowID string, seq int64, runn
 	expires := formatPortableSQLTime(now.Add(ttl))
 	claimedAt := formatPortableSQLTime(now)
 
-	update := "UPDATE " + inboxMessagesTable + " SET status = ?, claimed_by = ?, claimed_at = ?, claim_expires_at = ? WHERE seq = ? AND workflow_id = ? AND status = ? AND claimed_by = ?"
+	update := "UPDATE " + inboxMessagesTable + " SET status = ?, claimed_by = ?, claimed_at = ?, claim_expires_at = ? WHERE id = ? AND workflow_id = ? AND status = ? AND claimed_by = ?"
 	update = neatSQLRebind(w.store.driver, update)
-	res, err := w.tx.Exec(update, inboxRowClaimed, runnerID, claimedAt, expires, seq, workflowID, inboxRowClaimed, runnerID)
+	res, err := w.tx.Exec(update, inboxRowClaimed, runnerID, claimedAt, expires, id, workflowID, inboxRowClaimed, runnerID)
 	if err != nil {
 		return false, fmt.Errorf("failed to confirm inbox message claim: %w", err)
 	}
-	if affected, err := res.RowsAffected(); err == nil && affected > 0 {
+	if res.RowsAffected > 0 {
 		return true, nil
 	}
 
 	// MySQL reports zero affected rows for a no-op owner renewal inside the
 	// one-second stored timestamp resolution. Confirm the row state in the same
 	// transaction rather than mistaking that no-op for a lost claim.
-	selectStatement := "SELECT status, claimed_by FROM " + inboxMessagesTable + " WHERE seq = ? AND workflow_id = ?"
+	selectStatement := "SELECT status, claimed_by FROM " + inboxMessagesTable + " WHERE id = ? AND workflow_id = ?"
 	selectStatement = neatSQLRebind(w.store.driver, selectStatement)
-	var status, claimedBy sql.NullString
-	err = w.tx.QueryRow(selectStatement, seq, workflowID).Scan(&status, &claimedBy)
+	var scanned any
+	err = w.tx.Raw(selectStatement, id, workflowID).Scan(&scanned)
 	if isNeatNotFound(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("failed to read inbox message claim confirmation: %w", err)
 	}
-	return nullStringValue(status) == inboxRowClaimed && nullStringValue(claimedBy) == runnerID, nil
+	row, ok := scanned.(map[string]any)
+	if !ok {
+		return false, fmt.Errorf("unexpected claim-confirmation scan shape %T", scanned)
+	}
+	return scanStringValue(row["status"]) == inboxRowClaimed && scanStringValue(row["claimed_by"]) == runnerID, nil
 }
 
 // DeleteInboxItem is the transaction-scoped delivery ack.
-func (w *neatInboxWriteSet) DeleteInboxItem(workflowID string, seq int64) error {
+func (w *neatInboxWriteSet) DeleteInboxItem(workflowID, id string) error {
 	if err := w.ensureOpen(); err != nil {
 		return err
 	}
-	statement := "DELETE FROM " + inboxMessagesTable + " WHERE seq = ? AND workflow_id = ?"
+	statement := "DELETE FROM " + inboxMessagesTable + " WHERE id = ? AND workflow_id = ?"
 	statement = neatSQLRebind(w.store.driver, statement)
-	if _, err := w.tx.Exec(statement, seq, workflowID); err != nil {
+	if _, err := w.tx.Exec(statement, id, workflowID); err != nil {
 		return fmt.Errorf("failed to delete inbox message in write-set: %w", err)
 	}
 	return nil
@@ -213,12 +244,12 @@ func (w *neatInboxWriteSet) Rollback() error {
 // statement failure does not strand the message behind the full claim TTL.
 // It is never a substitute for crash recovery: a process crash cannot run
 // compensation, and the lease expiry remains the correctness mechanism.
-func (s *NeatInboxStore) ReleaseInboxClaim(workflowID string, seq int64, runnerID string) error {
+func (s *NeatInboxStore) ReleaseInboxClaim(workflowID, id, runnerID string) error {
 	locked := s.lockSQLiteWrite()
 	defer s.unlockSQLiteWrite(locked)
-	statement := "UPDATE " + inboxMessagesTable + " SET status = ?, claimed_by = NULL, claimed_at = NULL, claim_expires_at = NULL WHERE seq = ? AND workflow_id = ? AND status = ? AND claimed_by = ?"
+	statement := "UPDATE " + inboxMessagesTable + " SET status = ?, claimed_by = NULL, claimed_at = NULL, claim_expires_at = NULL WHERE id = ? AND workflow_id = ? AND status = ? AND claimed_by = ?"
 	statement = neatSQLRebind(s.driver, statement)
-	if _, err := s.sqlDB.Exec(statement, inboxRowPending, seq, workflowID, inboxRowClaimed, runnerID); err != nil {
+	if _, err := s.db.Query().Exec(statement, inboxRowPending, id, workflowID, inboxRowClaimed, runnerID); err != nil {
 		return fmt.Errorf("failed to release inbox message claim: %w", err)
 	}
 	return nil

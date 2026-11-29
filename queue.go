@@ -52,10 +52,12 @@ import (
 // runner-agnostic contract the admin surface is written against (see
 // nodes/inspection.go).
 
-// queueEntry is one queued item: its persisted row seq (0 only for
-// items admitted from the block waitlist whose persist already ran)
-// plus the payload clone.
+// queueEntry is one queued item: its persisted row identity ("" only for
+// volatile items or ones admitted from the block waitlist whose persist
+// already ran), the seq exposed through the inspection API, plus the
+// payload clone.
 type queueEntry struct {
+	id         string
 	seq        int64
 	payload    nodestore.MessageInterface
 	enqueuedAt time.Time
@@ -244,7 +246,7 @@ func (q *Queue) Arm(ctx context.Context) {
 				// snapshot; adopt only rows not already staged.
 				alreadyStaged := false
 				for _, entry := range q.entries {
-					if entry.seq == rows[i].Seq {
+					if entry.id == rows[i].ID {
 						alreadyStaged = true
 						break
 					}
@@ -253,6 +255,7 @@ func (q *Queue) Arm(ctx context.Context) {
 					continue
 				}
 				q.entries = append(q.entries, queueEntry{
+					id:         rows[i].ID,
 					seq:        rows[i].Seq,
 					payload:    rows[i].Payload,
 					enqueuedAt: rows[i].EnqueuedAt,
@@ -364,10 +367,10 @@ func (q *Queue) drainOne(_ context.Context) bool {
 
 	// Ack the persisted row only after the emit was accepted —
 	// at-least-once: a crash in between re-delivers.
-	if entry.seq > 0 {
+	if entry.id != "" {
 		store, err := q.queueStore()
 		if err == nil {
-			err = store.DeleteInboxItem(q.workflowID, entry.seq)
+			err = store.DeleteInboxItem(q.workflowID, entry.id)
 		}
 		if err != nil {
 			q.engine.EmitEvent(q.workflowID, q.node.GetID(), nodebase.NodeName(q.node), "error",
@@ -406,6 +409,7 @@ func (q *Queue) promote() {
 				fmt.Sprintf("queue persist failed: %v", err))
 			return
 		}
+		next.id = stored.ID
 		next.seq = stored.Seq
 		q.blocked = q.blocked[1:]
 		q.entries = append(q.entries, next)
@@ -442,9 +446,9 @@ func (q *Queue) Enqueue(p nodestore.MessageInterface) error {
 		evicted := q.entries[0]
 		q.entries = q.entries[1:]
 		q.mu.Unlock()
-		if evicted.seq > 0 {
+		if evicted.id != "" {
 			if store, err := q.queueStore(); err == nil {
-				_ = store.DeleteInboxItem(q.workflowID, evicted.seq)
+				_ = store.DeleteInboxItem(q.workflowID, evicted.id)
 			}
 		}
 		q.engine.EmitEvent(q.workflowID, q.node.GetID(), nodebase.NodeName(q.node), "warn",
@@ -467,8 +471,8 @@ func (q *Queue) Enqueue(p nodestore.MessageInterface) error {
 
 // persistAndStage writes the durable row then appends the entry. A
 // volatile queue (auto problem queue without a durable store) stages
-// the entry with a negative synthetic seq instead — nothing is
-// persisted and every store-touching path keys off seq > 0.
+// the entry with a negative synthetic seq and an empty id instead —
+// nothing is persisted and every store-touching path keys off id != "".
 func (q *Queue) persistAndStage(p nodestore.MessageInterface) error {
 	entry := queueEntry{payload: p, enqueuedAt: time.Now()}
 	if q.volatile {
@@ -490,6 +494,7 @@ func (q *Queue) persistAndStage(p nodestore.MessageInterface) error {
 		if err := store.SaveInboxItem(stored); err != nil {
 			return fmt.Errorf("queue persist failed: %w", err)
 		}
+		entry.id = stored.ID
 		entry.seq = stored.Seq
 		entry.enqueuedAt = stored.EnqueuedAt
 	}
@@ -542,9 +547,11 @@ func (q *Queue) SetHold(hold bool) {
 func (q *Queue) DeleteItem(seq int64) error {
 	q.mu.Lock()
 	idx := -1
+	var removed queueEntry
 	for i, e := range q.entries {
 		if e.seq == seq {
 			idx = i
+			removed = e
 			break
 		}
 	}
@@ -554,12 +561,12 @@ func (q *Queue) DeleteItem(seq int64) error {
 	}
 	q.entries = append(q.entries[:idx], q.entries[idx+1:]...)
 	q.mu.Unlock()
-	if seq > 0 {
+	if removed.id != "" {
 		store, err := q.queueStore()
 		if err != nil {
 			return fmt.Errorf("failed to delete queue row: %w", err)
 		}
-		if err := store.DeleteInboxItem(q.workflowID, seq); err != nil {
+		if err := store.DeleteInboxItem(q.workflowID, removed.id); err != nil {
 			return fmt.Errorf("failed to delete queue row: %w", err)
 		}
 	}
@@ -688,10 +695,10 @@ func (q *Queue) ReleaseItem(seq int64, route string, approvedBy string) error {
 		q.mu.Unlock()
 		return err
 	}
-	if entry.seq > 0 {
+	if entry.id != "" {
 		store, err := q.queueStore()
 		if err == nil {
-			err = store.DeleteInboxItem(q.workflowID, entry.seq)
+			err = store.DeleteInboxItem(q.workflowID, entry.id)
 		}
 		if err != nil {
 			return fmt.Errorf("failed to delete queue row: %w", err)
