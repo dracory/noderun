@@ -97,8 +97,8 @@ type Queue struct {
 	// volatile marks a memory-only queue (the auto problem queue on an
 	// engine with no durable store): items stage without persistence
 	// and get negative sequences so the ack/delete paths skip store
-// calls.
-	volatile    bool
+	// calls.
+	volatile         bool
 	volatileSequence int64
 	// noOutputWarned latches once the drainer reports an unwired queue,
 	// so the warn event fires once per disconnected period instead of

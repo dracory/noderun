@@ -57,9 +57,9 @@ import (
 // ordering value of that row (FIFO metadata only, never used for
 // addressing).
 type InboxItem struct {
-	NodeID  string
-	Payload nodestore.MessageInterface
-	ID      string
+	NodeID   string
+	Payload  nodestore.MessageInterface
+	ID       string
 	Sequence int64
 }
 

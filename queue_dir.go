@@ -52,8 +52,8 @@ import (
 // carry no id; their identity falls back to the decimal sequence so
 // old files still load and drain (see dirQueueFile.itemID).
 type dirQueueFile struct {
-	ID         string       `json:"id"`
-	Sequence   int64        `json:"sequence"`
+	ID       string `json:"id"`
+	Sequence int64  `json:"sequence"`
 	// LegacySeq is the pre-rename `seq` body field: files written before
 	// the seq->sequence naming amendment still load through it.
 	LegacySeq  int64        `json:"seq,omitempty"`
@@ -85,8 +85,8 @@ type DirQueueStore struct {
 	// unscoped store (single-queue dirs, tooling); a scoped store —
 	// what queue nodes build — touches only files whose body nodeId
 	// matches, so shared dirs cannot cross-delete or cross-reload.
-	owner   string
-	mu      sync.Mutex
+	owner        string
+	mu           sync.Mutex
 	nextSequence int64
 	scanned      bool // whether nextSequence was initialized from a dir scan
 }

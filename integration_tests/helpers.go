@@ -37,10 +37,9 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-func openTestDatabase(t *testing.T, kind string) *testDatabase {
-	t.Helper()
-
-	var driver, dsn, dialect string
+// testDatabaseDSN resolves the driver, DSN and noderun dialect for one
+// test database kind. Environment variables override the defaults.
+func testDatabaseDSN(t *testing.T, kind string) (driver, dsn, dialect string) {
 	switch kind {
 	case "mysql":
 		host := envOr("MYSQL_HOST", "127.0.0.1")
@@ -67,9 +66,19 @@ func openTestDatabase(t *testing.T, kind string) *testDatabase {
 		dialect = "sqlite"
 		dsn = "file:" + filepath.ToSlash(path) + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
 	default:
+		return "", "", ""
+	}
+	return driver, dsn, dialect
+}
+
+// openRawTestDatabase opens a test database without constructing an
+// inbox store, for tests that must control the schema first.
+func openRawTestDatabase(t *testing.T, kind string) (*sql.DB, string) {
+	t.Helper()
+	driver, dsn, dialect := testDatabaseDSN(t, kind)
+	if driver == "" {
 		t.Fatalf("unknown database kind %q", kind)
 	}
-
 	sqlDB, err := sql.Open(driver, dsn)
 	if err != nil {
 		t.Fatalf("open %s database: %v", kind, err)
@@ -78,6 +87,13 @@ func openTestDatabase(t *testing.T, kind string) *testDatabase {
 	sqlDB.SetMaxIdleConns(4)
 
 	waitForPing(t, sqlDB, kind)
+	return sqlDB, dialect
+}
+
+func openTestDatabase(t *testing.T, kind string) *testDatabase {
+	t.Helper()
+
+	sqlDB, dialect := openRawTestDatabase(t, kind)
 
 	store, err := noderunner.NewNeatInboxStore(sqlDB)
 	if err != nil {

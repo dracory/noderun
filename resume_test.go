@@ -107,10 +107,10 @@ func TestResumeDeployedRestartsDeployedWorkflows(t *testing.T) {
 // (a separate object), so rows it holds when one engine stops are
 // exactly what a restarted engine's requeueDurable recovers.
 type memDurableStore struct {
-	mu     sync.Mutex
+	mu       sync.Mutex
 	sequence int64
-	rows   map[string]DurableInboxItem
-	byWfID map[string][]string
+	rows     map[string]DurableInboxItem
+	byWfID   map[string][]string
 }
 
 func newMemDurableStore() *memDurableStore {

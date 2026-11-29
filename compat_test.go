@@ -591,19 +591,19 @@ func RegisterNodeType(typeID string, factory func(Node, *Engine) (nodebase.NodeE
 // FakeDurableStore is an in-memory DurableInboxStore recording every
 // write/delete so tests can observe the write-through behaviour.
 type FakeDurableStore struct {
-	mu      sync.Mutex
+	mu           sync.Mutex
 	nextSequence int64
-	rows    map[string]DurableInboxItem // id -> row, per workflow below
-	byWf    map[string][]string         // workflowID -> ids
-	saves   int
-	deletes int
+	rows         map[string]DurableInboxItem // id -> row, per workflow below
+	byWf         map[string][]string         // workflowID -> ids
+	saves        int
+	deletes      int
 }
 
 func NewFakeDurableStore() *FakeDurableStore {
 	return &FakeDurableStore{
 		nextSequence: 1,
-		rows:    map[string]DurableInboxItem{},
-		byWf:    map[string][]string{},
+		rows:         map[string]DurableInboxItem{},
+		byWf:         map[string][]string{},
 	}
 }
 
