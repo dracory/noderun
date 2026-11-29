@@ -5,7 +5,6 @@ go 1.27.0
 require (
 	github.com/coder/websocket v1.8.15
 	github.com/dracory/entitystore v1.26.0
-	github.com/dracory/neat v0.63.0
 	github.com/dracory/nodebase v0.13.0
 	github.com/dracory/nodestore v0.6.0
 	github.com/eclipse/paho.mqtt.golang v1.5.2
@@ -31,6 +30,7 @@ require (
 	github.com/dop251/goja v0.0.0-20261127213540-516d13cfa287 // indirect
 	github.com/dracory/dataobject v1.8.1 // indirect
 	github.com/dracory/llm v1.10.0 // indirect
+	github.com/dracory/neat v0.63.0 // indirect
 	github.com/dromara/carbon/v2 v2.7.2 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/emersion/go-message v0.15.0 // indirect
