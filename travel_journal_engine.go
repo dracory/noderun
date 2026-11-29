@@ -67,6 +67,90 @@ func (j *journalRuntime) enabled() bool {
 
 const journalMaxParked = 256
 
+// travellerInstanceID returns the logical journal identity for a payload. A
+// missing stamp falls back to the envelope ID for pre-journal rows and is
+// stamped immediately so downstream clones inherit one stable identity.
+func travellerInstanceID(p nodestore.MessageInterface) string {
+	if p == nil {
+		return ""
+	}
+	if id := nodestore.TravelInstanceID(p); id != "" {
+		return id
+	}
+	id := p.GetID()
+	if id == "" {
+		id = nodebase.GenerateID()
+	}
+	nodestore.SetTravelInstanceID(p, id)
+	return id
+}
+
+// stampChildTraveller applies the approved identity rule before an offer is
+// persisted: one-to-one keeps the logical instance; fan-out, join and root
+// children receive fresh logical instances while the envelope clone keeps its
+// own unique envelope ID.
+func stampChildTraveller(child nodestore.MessageInterface, rule, inputID string) {
+	if child == nil {
+		return
+	}
+	childID := nodebase.GenerateID()
+	parentID := ""
+	if rule == edgeTransform {
+		childID = inputID
+		parentID = inputID
+	} else if inputID != "" {
+		parentID = inputID
+	}
+	nodestore.SetTravelInstanceID(child, childID)
+	nodestore.SetTravelParentInstanceID(child, parentID)
+}
+
+// restoreParked loads persisted parked journal instances once per workflow.
+// This preserves observational join lineage across runner restarts without
+// making the journal authoritative for delivery.
+func (j *journalRuntime) restoreParked(ctx context.Context) {
+	if j == nil || j.store == nil {
+		return
+	}
+	j.engine.travelParkedMu.Lock()
+	loaded := j.engine.travelParkedLoaded[j.workflowID]
+	j.engine.travelParkedMu.Unlock()
+	if loaded {
+		return
+	}
+
+	parked, err := j.store.ParkedJournalInstances(ctx, j.workflowID)
+	if err != nil {
+		logJournalError("parked restore", err.Error())
+		return
+	}
+	j.engine.travelParkedMu.Lock()
+	defer j.engine.travelParkedMu.Unlock()
+	j.engine.travelParkedLoaded[j.workflowID] = true
+	byNode := j.engine.travelParked[j.workflowID]
+	if byNode == nil {
+		byNode = map[string][]string{}
+		j.engine.travelParked[j.workflowID] = byNode
+	}
+	for nodeID, ids := range parked {
+		for _, id := range ids {
+			if len(byNode[nodeID]) >= journalMaxParked {
+				break
+			}
+			duplicate := false
+			for _, existing := range byNode[nodeID] {
+				if existing == id {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				byNode[nodeID] = append(byNode[nodeID], id)
+			}
+		}
+	}
+}
+
 // park records a zero-output input instance for a later join.
 func (j *journalRuntime) park(nodeID, nodeType, instanceID string) {
 	if j == nil || instanceID == "" || !journalAggregatingNodeTypes[nodeType] {
@@ -80,13 +164,32 @@ func (j *journalRuntime) park(nodeID, nodeType, instanceID string) {
 		j.engine.travelParked[j.workflowID] = byNode
 	}
 	list := byNode[nodeID]
+	for _, existing := range list {
+		if existing == instanceID {
+			return
+		}
+	}
 	if len(list) >= journalMaxParked {
 		list = list[1:]
 	}
 	byNode[nodeID] = append(list, instanceID)
 }
 
-// takeParked drains the parked set for nodeID on its first emit.
+// peekParked returns the current parked inputs without draining them. The
+// write-set must see this list before commit, but a rollback must leave the
+// parked set intact for the retried slice.
+func (j *journalRuntime) peekParked(nodeID string) []string {
+	if j == nil {
+		return nil
+	}
+	j.engine.travelParkedMu.Lock()
+	defer j.engine.travelParkedMu.Unlock()
+	list := j.engine.travelParked[j.workflowID][nodeID]
+	return append([]string(nil), list...)
+}
+
+// takeParked drains the parked set after the journal/inbox write-set commits.
+// Draining earlier would lose join lineage on rollback.
 func (j *journalRuntime) takeParked(nodeID string) []string {
 	if j == nil {
 		return nil
@@ -162,6 +265,9 @@ func (e *WorkflowEngine) newJournalRuntime(workflow nodestore.WorkflowInterface)
 	opts := e.journalOptionsFor(workflow)
 	store := configurator.WithJournalOptions(opts)
 	runtime := &journalRuntime{engine: e, workflowID: workflow.GetID(), opts: opts, store: store}
+	if opts.Enabled {
+		runtime.restoreParked(context.Background())
+	}
 	if !opts.Enabled {
 		return runtime
 	}
@@ -192,7 +298,7 @@ func (e *WorkflowEngine) journalReleased(travel *journalRuntime, workflowID stri
 	if !travel.enabled() || in == nil || in.GetID() == "" {
 		return
 	}
-	if err := travel.store.JournalReleased(workflowID, in.GetID(), nodeID, e.runnerID(), reason); err != nil {
+	if err := travel.store.JournalReleased(workflowID, travellerInstanceID(in), nodeID, e.runnerID(), reason); err != nil {
 		logJournalError("released event", err.Error())
 	}
 }

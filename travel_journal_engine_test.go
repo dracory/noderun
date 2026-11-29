@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dracory/entitystore"
+	"github.com/dracory/nodebase"
 	nodestore "github.com/dracory/nodestore"
 	_ "modernc.org/sqlite"
 )
@@ -87,5 +88,70 @@ func TestJournalRuntimeViewsIsolatedPerWorkflow(t *testing.T) {
 	}
 	if len(disabledInstances) != 0 {
 		t.Fatalf("disabled workflow wrote %d journal instances", len(disabledInstances))
+	}
+}
+
+func TestDeriveIdentityRuleMatrix(t *testing.T) {
+	tests := []struct {
+		name    string
+		inputs  int
+		outputs int
+		want    string
+	}{
+		{name: "trigger root", inputs: 0, outputs: 1, want: "root"},
+		{name: "one to one", inputs: 1, outputs: 1, want: edgeTransform},
+		{name: "fan out", inputs: 1, outputs: 3, want: edgeCopy},
+		{name: "zero output consumed", inputs: 1, outputs: 0, want: "consumed"},
+		{name: "join", inputs: 3, outputs: 1, want: edgeJoinInput},
+		{name: "no input remains root", inputs: 0, outputs: 0, want: "root"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := deriveIdentityRule(tt.inputs, tt.outputs); got != tt.want {
+				t.Fatalf("deriveIdentityRule(%d,%d) = %q, want %q", tt.inputs, tt.outputs, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStampChildTravellerMatrix(t *testing.T) {
+	input := nodestore.NewMessage().SetID("envelope-in")
+	nodestore.SetTravelInstanceID(input, "travel-in")
+
+	tests := []struct {
+		name         string
+		rule         string
+		wantInstance string
+		wantParent   string
+		fresh        bool
+	}{
+		{name: "one to one keeps logical instance", rule: edgeTransform, wantInstance: "travel-in", wantParent: "travel-in"},
+		{name: "fan out gets fresh child", rule: edgeCopy, wantParent: "travel-in", fresh: true},
+		{name: "join gets fresh child", rule: edgeJoinInput, wantParent: "travel-in", fresh: true},
+		{name: "root gets fresh child", rule: "root", fresh: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			child := nodebase.ClonePayload(input)
+			envelopeID := child.GetID()
+			inputID := "travel-in"
+			if tt.rule == "root" {
+				inputID = ""
+			}
+			stampChildTraveller(child, tt.rule, inputID)
+			if child.GetID() != envelopeID {
+				t.Fatal("traveller identity stamping changed the delivery envelope ID")
+			}
+			if tt.fresh {
+				if nodestore.TravelInstanceID(child) == "" || nodestore.TravelInstanceID(child) == "travel-in" {
+					t.Fatalf("fresh child traveller ID = %q", nodestore.TravelInstanceID(child))
+				}
+			} else if got := nodestore.TravelInstanceID(child); got != tt.wantInstance {
+				t.Fatalf("child traveller ID = %q, want %q", got, tt.wantInstance)
+			}
+			if got := nodestore.TravelParentInstanceID(child); got != tt.wantParent {
+				t.Fatalf("child traveller parent = %q, want %q", got, tt.wantParent)
+			}
+		})
 	}
 }

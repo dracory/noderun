@@ -139,10 +139,9 @@ func bootJournalEngine(t *testing.T, target *testDatabase, runnerID string, opts
 }
 
 // TestJournalReflectsProcessing proves on every supported database that
-// the journal rows mirror the processing that actually happened: a root
-// instance arrived at mid, a child instance arrived at dbg, the hop
-// produced arrived/completed events, and the one-in-one-out hop left a
-// transform lineage edge.
+// the journal rows mirror the processing that actually happened: one logical
+// traveller instance arrives at both hops, lifecycle events record each hop,
+// and the one-in-one-out hop leaves a transform lineage edge.
 func TestJournalReflectsProcessing(t *testing.T) {
 	for _, kind := range databaseKinds {
 		kind := kind
@@ -156,8 +155,8 @@ func TestJournalReflectsProcessing(t *testing.T) {
 			journalWaitDrain(t, target)
 
 			instances := journalCount(t, target, journalInstanceType, nil)
-			if instances < 2 {
-				t.Fatalf("%s: expected root+child instances, got %d", kind, instances)
+			if instances != 1 {
+				t.Fatalf("%s: one-in-one-out hops must keep one traveller instance, got %d", kind, instances)
 			}
 			arrived := journalCount(t, target, journalEventType, map[string]string{"event_type": "arrived"})
 			if arrived < 2 {
@@ -317,6 +316,192 @@ func TestJournalCascadeOnWorkflowDelete(t *testing.T) {
 				if got := journalCount(t, target, entityType, nil); got != 0 {
 					t.Fatalf("%s: cascade left %d entities in %s", kind, got, entityType)
 				}
+			}
+		})
+	}
+}
+
+const journalIntegrationJoinType = "join"
+
+type journalJoinController struct {
+	seen atomic.Int64
+}
+
+type journalJoinNode struct {
+	*nodebase.BaseNode
+	controller *journalJoinController
+}
+
+func (n *journalJoinNode) Execute(_ context.Context, input nodestore.MessageInterface) (nodestore.MessageInterface, error) {
+	if n.controller.seen.Add(1) < 2 {
+		return nil, nil
+	}
+	return nodestore.NewMessage().SetPayload("joined"), nil
+}
+
+// TestJournalFanOutJoinDAG proves the approved identity semantics on the real
+// engine path: envelope clones stay unique, fan-out children are separate
+// logical instances, one-to-one hops preserve each child instance, and a
+// many-to-one join emits a fresh child with join-input edges from every
+// consumed parent.
+func TestJournalFanOutJoinDAG(t *testing.T) {
+	for _, kind := range databaseKinds {
+		kind := kind
+		t.Run(kind, func(t *testing.T) {
+			target := openTestDatabase(t, kind)
+			controller := &journalJoinController{}
+			engine := noderunner.NewWorkflowEngine()
+			engine.RunnerID = "journal-dag-" + kind
+			engine.DurableInboxStore = target.store
+			engine.TravelJournal = noderunner.JournalOptions{Enabled: true, EventTier: noderunner.JournalEventLifecycle}
+			if err := engine.RegisterNodeType(journalIntegrationJoinType, func(node nodestore.NodeInterface, _ nodebase.NodeHost) (nodebase.NodeExecutor, error) {
+				return &journalJoinNode{BaseNode: nodebase.NewBaseNode(node), controller: controller}, nil
+			}); err != nil {
+				t.Fatalf("register join on %s: %v", kind, err)
+			}
+			workflow := nodestore.NewWorkflow(target.workflow).
+				SetID(target.workflow).
+				SetNodes([]nodestore.NodeInterface{
+					nodestore.NewNode("src", "junction").SetData(map[string]interface{}{}),
+					nodestore.NewNode("fan", "junction").SetData(map[string]interface{}{}),
+					nodestore.NewNode("a", "junction").SetData(map[string]interface{}{}),
+					nodestore.NewNode("b", "junction").SetData(map[string]interface{}{}),
+					nodestore.NewNode("join", journalIntegrationJoinType).SetData(map[string]interface{}{}),
+					nodestore.NewNode("sink", "debug").SetData(map[string]interface{}{}),
+				}).
+				SetEdges([]nodestore.EdgeInterface{
+					nodestore.NewEdge("src-fan", "src", "fan"),
+					nodestore.NewEdge("fan-a", "fan", "a"),
+					nodestore.NewEdge("fan-b", "fan", "b"),
+					nodestore.NewEdge("a-join", "a", "join"),
+					nodestore.NewEdge("b-join", "b", "join"),
+					nodestore.NewEdge("join-sink", "join", "sink"),
+				})
+			if _, err := engine.DeployWorkflow(context.Background(), workflow, nil); err != nil {
+				t.Fatalf("deploy fan/join flow on %s: %v", kind, err)
+			}
+			defer func() { _ = engine.StopWorkflow(target.workflow) }()
+			engine.ExecuteDownstream(context.Background(), target.workflow, "src", workflow,
+				nodestore.NewMessage().SetPayload("root"), nil)
+			journalWaitDrain(t, target)
+
+			instances := journalCount(t, target, journalInstanceType, nil)
+			if instances != 4 {
+				entities, _ := target.entityStore.EntityListByAttribute(context.Background(), journalInstanceType, "workflow_id", target.workflow)
+				for _, entity := range entities {
+					attrs, _ := entityAttributesMap(target, entity.ID())
+					t.Logf("%s instance %s: %v", kind, entity.ID(), attrs)
+				}
+				edgeEntities, _ := target.entityStore.EntityListByAttribute(context.Background(), journalEdgeType, "workflow_id", target.workflow)
+				for _, entity := range edgeEntities {
+					attrs, _ := entityAttributesMap(target, entity.ID())
+					t.Logf("%s edge %s: %v", kind, entity.ID(), attrs)
+				}
+				eventEntities, _ := target.entityStore.EntityListByAttribute(context.Background(), journalEventType, "workflow_id", target.workflow)
+				for _, entity := range eventEntities {
+					attrs, _ := entityAttributesMap(target, entity.ID())
+					t.Logf("%s event %s: %v", kind, entity.ID(), attrs)
+				}
+				t.Fatalf("%s: want root + two fan-out children + joined child = 4 instances, got %d", kind, instances)
+			}
+			for edgeType, want := range map[string]int{"copy": 2, "transform": 2, "join-input": 2} {
+				if got := journalCount(t, target, journalEdgeType, map[string]string{"edge_type": edgeType}); got != want {
+					t.Fatalf("%s: %s edges = %d, want %d", kind, edgeType, got, want)
+				}
+			}
+			if controller.seen.Load() != 2 {
+				t.Fatalf("%s: join saw %d inputs, want 2", kind, controller.seen.Load())
+			}
+			// The joined child inherits the root through its primary current
+			// input while the DAG records the other consumed input too.
+			joinedParents := 0
+			edges, err := target.entityStore.EntityListByAttribute(context.Background(), journalEdgeType, "edge_type", "join-input")
+			if err != nil {
+				t.Fatalf("list join edges on %s: %v", kind, err)
+			}
+			var joinedID string
+			for _, edge := range edges {
+				attrs, err := entityAttributesMap(target, edge.ID())
+				if err != nil {
+					t.Fatalf("join edge attrs on %s: %v", kind, err)
+				}
+				joinedID = attrs["child_instance_id"]
+				joinedParents++
+			}
+			if joinedParents != 2 || joinedID == "" {
+				t.Fatalf("%s: join DAG parents=%d child=%q", kind, joinedParents, joinedID)
+			}
+			joinedAttrs, err := entityAttributesMap(target, joinedID)
+			if err != nil {
+				t.Fatalf("joined instance attrs on %s: %v", kind, err)
+			}
+			if joinedAttrs["root_id"] == "" || joinedAttrs["root_id"] == joinedID {
+				t.Fatalf("%s: joined child root attribution invalid: %v", kind, joinedAttrs)
+			}
+			t.Logf("journal DAG %s: instances=%d copy=2 transform=2 joinInput=2", kind, instances)
+		})
+	}
+}
+
+// TestJournalParkedJoinLineageSurvivesRunnerRestart proves the parked join
+// set is recoverable from persisted journal state rather than engine memory.
+func TestJournalParkedJoinLineageSurvivesRunnerRestart(t *testing.T) {
+	for _, kind := range databaseKinds {
+		kind := kind
+		t.Run(kind, func(t *testing.T) {
+			target := openTestDatabase(t, kind)
+			controller := &journalJoinController{}
+			workflow := nodestore.NewWorkflow(target.workflow).
+				SetID(target.workflow).
+				SetNodes([]nodestore.NodeInterface{
+					nodestore.NewNode("a", "junction").SetData(map[string]interface{}{}),
+					nodestore.NewNode("b", "junction").SetData(map[string]interface{}{}),
+					nodestore.NewNode("join", journalIntegrationJoinType).SetData(map[string]interface{}{}),
+					nodestore.NewNode("sink", "debug").SetData(map[string]interface{}{}),
+				}).
+				SetEdges([]nodestore.EdgeInterface{
+					nodestore.NewEdge("a-join", "a", "join"),
+					nodestore.NewEdge("b-join", "b", "join"),
+					nodestore.NewEdge("join-sink", "join", "sink"),
+				})
+			boot := func(runner string) *noderunner.WorkflowEngine {
+				engine := noderunner.NewWorkflowEngine()
+				engine.RunnerID = runner
+				engine.DurableInboxStore = target.store
+				engine.TravelJournal = noderunner.JournalOptions{Enabled: true, EventTier: noderunner.JournalEventLifecycle}
+				if err := engine.RegisterNodeType(journalIntegrationJoinType, func(node nodestore.NodeInterface, _ nodebase.NodeHost) (nodebase.NodeExecutor, error) {
+					return &journalJoinNode{BaseNode: nodebase.NewBaseNode(node), controller: controller}, nil
+				}); err != nil {
+					t.Fatalf("register join %s on %s: %v", runner, kind, err)
+				}
+				if _, err := engine.DeployWorkflow(context.Background(), workflow, nil); err != nil {
+					t.Fatalf("deploy restart flow %s on %s: %v", runner, kind, err)
+				}
+				return engine
+			}
+
+			first := boot("journal-restart-a-" + kind)
+			first.ExecuteDownstream(context.Background(), target.workflow, "a", workflow,
+				nodestore.NewMessage().SetPayload("first"), nil)
+			journalWaitDrain(t, target)
+			if got := journalCount(t, target, journalInstanceType, map[string]string{"state": "parked"}); got != 1 {
+				t.Fatalf("%s: first input parked %d instances, want 1", kind, got)
+			}
+			// A new engine has no travelParked memory, so its journal runtime
+			// must recover the parked input from persisted journal state.
+			defer func() { _ = first.StopWorkflow(target.workflow) }()
+
+			second := boot("journal-restart-b-" + kind)
+			defer func() { _ = second.StopWorkflow(target.workflow) }()
+			second.ExecuteDownstream(context.Background(), target.workflow, "b", workflow,
+				nodestore.NewMessage().SetPayload("second"), nil)
+			journalWaitDrain(t, target)
+
+			if got := journalCount(t, target, journalEdgeType, map[string]string{"edge_type": "join-input"}); got != 2 {
+				t.Fatalf("%s: restarted runner wrote %d join-input edges, want 2", kind, got)
+			}
+			if got := journalCount(t, target, journalInstanceType, map[string]string{"state": "parked"}); got != 0 {
+				t.Fatalf("%s: consumed parked inputs remaining = %d", kind, got)
 			}
 		})
 	}

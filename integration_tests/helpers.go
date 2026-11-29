@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -125,10 +124,10 @@ func testDatabaseDSN(t *testing.T, kind string) (driver, dsn, dialect string) {
 		dialect = "postgres"
 		dsn = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, password, host, port, database, sslmode)
 	case "sqlite":
-		path := filepath.Join(t.TempDir(), "inbox-integration.db")
 		driver = "sqlite"
 		dialect = "sqlite"
-		dsn = "file:" + filepath.ToSlash(path) + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+		name := strings.NewReplacer("/", "_", "\\", "_", " ", "_").Replace(t.Name())
+		dsn = fmt.Sprintf("file:%s?mode=memory&cache=shared&_pragma=busy_timeout(5000)", name)
 	default:
 		return "", "", ""
 	}

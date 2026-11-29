@@ -169,8 +169,11 @@ type WorkflowEngine struct {
 	travelJournalSweepAt atomic.Int64
 	// travelParked holds engine-tracked parked input instances per
 	// workflow → node, feeding join-input lineage across traversals.
-	travelParked   map[string]map[string][]string
-	travelParkedMu sync.Mutex
+	// travelParkedLoaded marks workflows whose persisted parked journal
+	// state has been restored after this engine started.
+	travelParked       map[string]map[string][]string
+	travelParkedLoaded map[string]bool
+	travelParkedMu     sync.Mutex
 	// MaxSteps is the engine-wide step quota: the maximum number of
 	// node executions a single message lineage may trigger before the
 	// traversal halts (runaway-loop guard). 0 falls back to
@@ -233,25 +236,26 @@ type WorkflowEngine struct {
 // NewWorkflowEngine creates a new WorkflowEngine
 func NewWorkflowEngine() *WorkflowEngine {
 	return &WorkflowEngine{
-		nodes:         make(map[string]nodebase.NodeExecutor),
-		running:       make(map[string]context.CancelFunc),
-		statuses:      make(map[string]map[string]string),
-		events:        make(map[string][]NodeEvent),
-		journal:       make(map[string]map[string][]nodebase.RunJournalEntry),
-		stoppers:      make(map[string][]nodebase.Stopper),
-		flows:         make(map[string]nodestore.WorkflowInterface),
-		paused:        make(map[string]bool),
-		pausedRowIDs:  make(map[string]map[string]bool),
-		pausedMemory:  make(map[string][]InboxItem),
-		pauseLocks:    make(map[string]*sync.Mutex),
-		pending:       make(map[string]chan nodestore.MessageInterface),
-		states:        make(map[string]map[string]interface{}),
-		runCtx:        make(map[string]context.Context),
-		runGen:        make(map[string]int64),
-		deployLocks:   make(map[string]*sync.Mutex),
-		pendingWF:     make(map[string]string),
-		nodeFactories: make(map[string]nodebase.NodeRegistration),
-		travelParked:  make(map[string]map[string][]string),
+		nodes:              make(map[string]nodebase.NodeExecutor),
+		running:            make(map[string]context.CancelFunc),
+		statuses:           make(map[string]map[string]string),
+		events:             make(map[string][]NodeEvent),
+		journal:            make(map[string]map[string][]nodebase.RunJournalEntry),
+		stoppers:           make(map[string][]nodebase.Stopper),
+		flows:              make(map[string]nodestore.WorkflowInterface),
+		paused:             make(map[string]bool),
+		pausedRowIDs:       make(map[string]map[string]bool),
+		pausedMemory:       make(map[string][]InboxItem),
+		pauseLocks:         make(map[string]*sync.Mutex),
+		pending:            make(map[string]chan nodestore.MessageInterface),
+		states:             make(map[string]map[string]interface{}),
+		runCtx:             make(map[string]context.Context),
+		runGen:             make(map[string]int64),
+		deployLocks:        make(map[string]*sync.Mutex),
+		pendingWF:          make(map[string]string),
+		nodeFactories:      make(map[string]nodebase.NodeRegistration),
+		travelParked:       make(map[string]map[string][]string),
+		travelParkedLoaded: make(map[string]bool),
 	}
 }
 
@@ -600,6 +604,7 @@ func (e *WorkflowEngine) StopWorkflow(workflowID string) error {
 	// incomplete join lineage.
 	e.travelParkedMu.Lock()
 	delete(e.travelParked, workflowID)
+	delete(e.travelParkedLoaded, workflowID)
 	e.travelParkedMu.Unlock()
 	pauseMu.Unlock()
 
@@ -1561,9 +1566,15 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 			}
 			p.GetMetadata()[stepCountMetaKey] = executions
 			// With the journal on, every persisted hop needs a stable
-			// instance identity before the arrive row is written.
-			if travel.enabled() && p.GetID() == "" {
-				p.SetID(nodebase.GenerateID())
+			// envelope ID plus a logical traveller-instance ID before the
+			// arrive row is written.
+			if travel.enabled() {
+				if p.GetID() == "" {
+					p.SetID(nodebase.GenerateID())
+				}
+				if nodestore.TravelInstanceID(p) == "" {
+					nodestore.SetTravelInstanceID(p, nodebase.GenerateID())
+				}
 			}
 		}
 		res, err := inboxes.offer(InboxItem{NodeID: nodeID, Payload: p})
@@ -1621,6 +1632,10 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		if in != nil && in.GetID() == "" {
 			in.SetID(nodebase.GenerateID())
 		}
+		inputTravelID := ""
+		if travel.enabled() {
+			inputTravelID = travellerInstanceID(in)
+		}
 		out, runErr := e.runNode(ctx, workflowID, node, executor, in)
 		executions++
 
@@ -1670,6 +1685,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		}
 
 		var emitted []journalEmitted
+		var parkedForSlice []string
 		fanoutFailed := false
 		if runErr == nil && quotaErr == nil && out != nil && !writeSetUnavailable {
 			// Routing nodes select a subset of their output ports; every
@@ -1689,12 +1705,30 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				outs = expander.Expand(out)
 			}
 
+			identityRule := ""
+			if travel.enabled() {
+				parkedForSlice = travel.peekParked(node.GetID())
+				selectedEdges := 0
+				for _, edge := range outEdges[node.GetID()] {
+					if selected == nil || selected[edgePort(edge)] {
+						selectedEdges++
+					}
+				}
+				inputCount := len(parkedForSlice)
+				if inputTravelID != "" {
+					inputCount++
+				}
+				identityRule = deriveIdentityRule(inputCount, selectedEdges*len(outs))
+			}
 			for _, edge := range outEdges[node.GetID()] {
 				if selected != nil && !selected[edgePort(edge)] {
 					continue
 				}
 				for _, o := range outs {
 					clone := nodebase.ClonePayload(o)
+					if travel.enabled() {
+						stampChildTraveller(clone, identityRule, inputTravelID)
+					}
 					if err := offer(edge.GetTarget(), clone); err != nil {
 						fanoutFailed = true
 						break
@@ -1703,8 +1737,8 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 						emitted = append(emitted, journalEmitted{
 							ToNodeID:   edge.GetTarget(),
 							Port:       edgePort(edge),
-							InstanceID: clone.GetID(),
-							ParentID:   parentMsgID(clone),
+							InstanceID: nodestore.TravelInstanceID(clone),
+							ParentID:   nodestore.TravelParentInstanceID(clone),
 							Payload:    clone,
 						})
 					}
@@ -1720,10 +1754,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		// commit so RecordJournalSlice lands inside the write-set.
 		var journalSlice *JournalSlice
 		if travel.enabled() && item.ID != "" {
-			inputID := ""
-			if in != nil {
-				inputID = in.GetID()
-			}
+			inputID := inputTravelID
 			journalSlice = &JournalSlice{
 				WorkflowID:   workflowID,
 				NodeID:       node.GetID(),
@@ -1740,7 +1771,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				journalSlice.Err = "fan-out offer failed"
 			}
 			if len(emitted) > 0 {
-				journalSlice.Parked = travel.takeParked(node.GetID())
+				journalSlice.Parked = parkedForSlice
 			} else if runErr == nil && quotaErr == nil && !fanoutFailed {
 				// Zero output: the input is consumed — or parked for a
 				// later join when the node type aggregates inputs.
@@ -1799,6 +1830,10 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				}
 				e.journalReleased(travel, workflowID, in, node.GetID(), "write-set commit failed")
 				requeueConsumed()
+			} else if len(emitted) > 0 {
+				// The join-input set becomes consumed only when the journal
+				// and inbox write-set commits. Rollbacks keep it parked.
+				travel.takeParked(node.GetID())
 			}
 		} else {
 			if writeSetUnavailable {
