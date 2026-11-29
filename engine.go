@@ -1530,13 +1530,24 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		return nil
 	}
 
+	// dispatchOutcome tells the drain loop whether the post-dispatch
+	// autocommit ack is still needed. Transactional write-sets ack inside
+	// their commit; write failures suppress the fallback ack so a consumed
+	// row is never deleted without its downstream write-set.
+	type dispatchOutcome struct {
+		stop        bool
+		skipPostAck bool
+	}
+
 	// dispatchItem runs one queued item to completion: node lookup,
 	// disabled-node short-circuit, executor resolution, runNode, output fan-out.
-	// Returns true when the traversal must stop (step quota breach).
-	dispatchItem := func(item InboxItem) (stop bool) {
+	// User node execution completes before the write-set transaction begins;
+	// the transaction covers only claim confirmation, downstream inbox writes,
+	// and the ack delete, so long-running user code never holds row locks.
+	dispatchItem := func(item InboxItem) dispatchOutcome {
 		node, ok := byID[item.NodeID]
 		if !ok {
-			return false
+			return dispatchOutcome{}
 		}
 		// Items admitted outside offer (durable requeue via
 		// AdmitStored) still carry their lineage's step count.
@@ -1545,14 +1556,14 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		// nor forwards the message, so a disabled node in the middle of
 		// a flow stops that branch (Node-RED "d" semantics).
 		if nodeDisabled(workflow, node) {
-			return false
+			return dispatchOutcome{}
 		}
 		executor, err := e.executorForNode(workflowID, node)
 		if err != nil {
 			e.setNodeStatus(workflowID, node.GetID(), nodestore.NodeStatusError)
 			e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", err.Error())
 			e.RouteFailure(workflowID, node, item.Payload, err)
-			return false // abort this branch only
+			return dispatchOutcome{} // abort this branch only
 		}
 
 		in := item.Payload
@@ -1562,54 +1573,146 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		if in != nil && in.GetID() == "" {
 			in.SetID(nodebase.GenerateID())
 		}
-		out, err := e.runNode(ctx, workflowID, node, executor, in)
+		out, runErr := e.runNode(ctx, workflowID, node, executor, in)
 		executions++
+
+		var quotaErr error
 		if limit > 0 && executions >= limit {
 			// Quota breach: stop dispatching further nodes (the
 			// in-flight execution already finished above), record an
 			// error event naming the quota and the last-executed
 			// node, and surface it through the standard failure
 			// ladder (error port → catch → problem queue).
-			cause := fmt.Errorf("step quota reached: %d node executions (limit %d)", executions, limit)
+			quotaErr = fmt.Errorf("step quota reached: %d node executions (limit %d)", executions, limit)
 			e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error",
-				cause.Error()+" — traversal stopped (possible runaway cycle)")
-			e.RouteFailure(workflowID, node, in, cause)
-			return true
-		}
-		if err != nil {
-			e.RouteFailure(workflowID, node, in, err)
-			return false // node failed — abort this branch, keep siblings running
-		}
-		if out == nil {
-			return false // node dropped the message (e.g. join/batch buffering)
+				quotaErr.Error()+" — traversal stopped (possible runaway cycle)")
 		}
 
-		// Routing nodes select a subset of their output ports; every
-		// other node fires all of its outgoing edges.
-		var selected map[string]bool
-		if router, ok := executor.(nodebase.PortRouter); ok {
-			selected = make(map[string]bool)
-			for _, port := range router.SelectPorts(in, out) {
-				selected[port] = true
+		// Open the short post-execution write-set before the first downstream
+		// offer. If the transaction cannot open, no downstream write is
+		// attempted: the original claimed row remains recoverable and the slice
+		// is retried under at-least-once semantics instead of being half-acked.
+		var writeSet sliceWriteSetController
+		writeSetActive := false
+		writeSetUnavailable := false
+		writeSetBlocked := len(inboxes.blocked)
+		if item.Seq > 0 {
+			if controller, ok := inboxes.backend.(sliceWriteSetController); ok && controller.WriteSetSupported() {
+				writeSet = controller
+				if err := writeSet.BeginWriteSet(ctx); err != nil {
+					writeSetUnavailable = true
+					beginErr := fmt.Errorf("inbox write-set begin failed: %w", err)
+					report.record(beginErr)
+					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", beginErr.Error())
+				} else {
+					writeSetActive = true
+				}
 			}
 		}
 
-		// Expanding nodes (e.g. split) replace their single output with
-		// a sequence; each message travels every selected edge.
-		outs := []nodestore.MessageInterface{out}
-		if expander, ok := executor.(nodebase.MessageExpander); ok {
-			outs = expander.Expand(out)
+		requeueConsumed := func() {
+			if item.Seq <= 0 {
+				return
+			}
+			if requeuer, ok := inboxes.backend.(interface {
+				RequeueWriteSetItem(InboxItem, int64)
+			}); ok {
+				requeuer.RequeueWriteSetItem(item, item.Seq)
+			}
 		}
 
-		for _, edge := range outEdges[node.GetID()] {
-			if selected != nil && !selected[edgePort(edge)] {
-				continue
+		fanoutFailed := false
+		if runErr == nil && quotaErr == nil && out != nil && !writeSetUnavailable {
+			// Routing nodes select a subset of their output ports; every
+			// other node fires all of its outgoing edges.
+			var selected map[string]bool
+			if router, ok := executor.(nodebase.PortRouter); ok {
+				selected = make(map[string]bool)
+				for _, port := range router.SelectPorts(in, out) {
+					selected[port] = true
+				}
 			}
-			for _, o := range outs {
-				_ = offer(edge.GetTarget(), nodebase.ClonePayload(o))
+
+			// Expanding nodes (e.g. split) replace their single output with
+			// a sequence; each message travels every selected edge.
+			outs := []nodestore.MessageInterface{out}
+			if expander, ok := executor.(nodebase.MessageExpander); ok {
+				outs = expander.Expand(out)
+			}
+
+			for _, edge := range outEdges[node.GetID()] {
+				if selected != nil && !selected[edgePort(edge)] {
+					continue
+				}
+				for _, o := range outs {
+					if err := offer(edge.GetTarget(), nodebase.ClonePayload(o)); err != nil {
+						fanoutFailed = true
+						break
+					}
+				}
+				if fanoutFailed {
+					break
+				}
 			}
 		}
-		return false
+
+		outcome := dispatchOutcome{stop: quotaErr != nil}
+		if writeSetActive {
+			// The transaction either acks the row or leaves it recoverable; in
+			// both cases the legacy post-dispatch autocommit ack must not run.
+			outcome.skipPostAck = true
+			if fanoutFailed {
+				if rollbackErr := writeSet.RollbackWriteSet(); rollbackErr != nil {
+					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", fmt.Sprintf("inbox write-set rollback failed: %v", rollbackErr))
+				}
+				// Block-policy offers never reached the database, but they did
+				// enter the traversal-local waitlist. Remove the waitlist entries
+				// introduced by this rolled-back slice as well.
+				inboxes.blocked = inboxes.blocked[:writeSetBlocked]
+				if releaseErr := writeSet.ReleaseWriteSetClaim(item.Seq); releaseErr != nil {
+					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "warn", fmt.Sprintf("inbox claim release after rollback failed: %v", releaseErr))
+				}
+				requeueConsumed()
+			} else if err := writeSet.CommitWriteSet(item.Seq); err != nil {
+				commitErr := fmt.Errorf("inbox write-set commit failed: %w", err)
+				report.record(commitErr)
+				e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", commitErr.Error())
+				// If the error happened before Commit the backend has rolled the
+				// write-set back; if Commit itself failed the outcome is ambiguous
+				// but a successful commit also deleted the source row. The owner-
+				// constrained release is therefore safe in both cases and avoids a
+				// locally observed failure stranding the row until claim expiry.
+				if releaseErr := writeSet.ReleaseWriteSetClaim(item.Seq); releaseErr != nil {
+					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "warn", fmt.Sprintf("inbox claim release after commit failure failed: %v", releaseErr))
+				}
+				requeueConsumed()
+			}
+		} else {
+			if writeSetUnavailable {
+				outcome.skipPostAck = true
+				if writeSet != nil {
+					if releaseErr := writeSet.ReleaseWriteSetClaim(item.Seq); releaseErr != nil {
+						e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "warn", fmt.Sprintf("inbox claim release after begin failure failed: %v", releaseErr))
+					}
+				}
+				requeueConsumed()
+			} else if fanoutFailed {
+				// Legacy non-transactional stores may already have committed some
+				// downstream rows. Deleting the source row here would lose the rest
+				// of the slice, so leave it claimable and keep the consumed row in
+				// this runner's queue for redelivery instead.
+				outcome.skipPostAck = true
+				requeueConsumed()
+			}
+		}
+
+		if runErr != nil {
+			e.RouteFailure(workflowID, node, in, runErr)
+		}
+		if quotaErr != nil {
+			e.RouteFailure(workflowID, node, in, quotaErr)
+		}
+		return outcome
 	}
 
 	seed(inboxes, outEdges, offer)
@@ -1631,16 +1734,17 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		if !ok {
 			break
 		}
-		stop := dispatchItem(item)
-		// Post-dispatch ack (pending -> claimed -> deleted): the
-		// persisted row outlives the dispatch, so a crash mid-process
-		// leaves a reclaimable 'claimed' row instead of a silent loss.
-		if item.Seq > 0 {
+		outcome := dispatchItem(item)
+		// Post-dispatch ack (pending -> claimed -> deleted) for backends
+		// without write-set transactions. Transactional backends already
+		// acked inside the slice commit; write failures suppress this fallback
+		// so a consumed row is never deleted without its downstream write-set.
+		if item.Seq > 0 && !outcome.skipPostAck {
 			if err := inboxes.ack(item.Seq); err != nil {
 				e.EmitEvent(workflowID, item.NodeID, "", "error", fmt.Sprintf("inbox ack failed: %v", err))
 			}
 		}
-		if stop {
+		if outcome.stop {
 			return
 		}
 	}

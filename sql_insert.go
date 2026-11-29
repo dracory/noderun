@@ -6,6 +6,14 @@ import (
 	"strings"
 )
 
+// neatSQLQueryable is the small subset of database/sql implemented by both
+// *sql.DB and *sql.Tx. Insert helpers accept it so the same insert shape can run
+// autocommitted or inside one processing-slice transaction.
+type neatSQLQueryable interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
 // neatSQLPlaceholder returns the positional placeholder used by the SQL
 // driver. The stores in this module support the same client-server and SQLite
 // dialects as their integration tests; the fallback is the SQLite/MySQL
@@ -40,7 +48,7 @@ func neatSQLInsertStatement(driver, table string, columns []string) string {
 
 // neatSQLInsert executes an INSERT for rows whose primary key is natural or
 // otherwise not needed by the caller.
-func neatSQLInsert(sqlDB *sql.DB, driver, table string, columns []string, args []any) error {
+func neatSQLInsert(sqlDB neatSQLQueryable, driver, table string, columns []string, args []any) error {
 	_, err := sqlDB.Exec(neatSQLInsertStatement(driver, table, columns), args...)
 	return err
 }
@@ -49,7 +57,7 @@ func neatSQLInsert(sqlDB *sql.DB, driver, table string, columns []string, args [
 // identity column. PostgreSQL uses an explicit RETURNING clause naming the
 // real identity column; SQLite and MySQL report the same value through
 // LastInsertId.
-func neatSQLInsertReturningID(sqlDB *sql.DB, driver, table string, columns []string, args []any, identityColumn string) (int64, error) {
+func neatSQLInsertReturningID(sqlDB neatSQLQueryable, driver, table string, columns []string, args []any, identityColumn string) (int64, error) {
 	statement := neatSQLInsertStatement(driver, table, columns)
 	if driver == "postgres" {
 		var id int64

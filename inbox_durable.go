@@ -1,6 +1,7 @@
 package noderunner
 
 import (
+	"context"
 	"fmt"
 	nodestore "github.com/dracory/nodestore"
 	"strings"
@@ -126,11 +127,26 @@ type seqAcker interface {
 	Ack(seq int64) error
 }
 
+// sliceWriteSetController is the optional backend contract the traversal uses
+// after node execution. Implementations collect every downstream inbox write in
+// one short transaction and commit it together with the consumed row's ack.
+// The initial claim remains a separate lease acquisition before execution; the
+// transaction only confirms that lease at commit time.
+type sliceWriteSetController interface {
+	WriteSetSupported() bool
+	BeginWriteSet(ctx context.Context) error
+	CommitWriteSet(ackSeq int64) error
+	RollbackWriteSet() error
+	ReleaseWriteSetClaim(seq int64) error
+	RequeueWriteSetItem(item InboxItem, seq int64)
+}
+
 // durableEntry pairs a queued item with its persisted row seq
 // (0 = transient, never written to the store).
 type durableEntry struct {
-	item InboxItem
-	seq  int64
+	item       InboxItem
+	seq        int64
+	preclaimed bool
 }
 
 // durableInboxBackend is a write-through InboxBackend: every queued
@@ -149,6 +165,12 @@ type durableInboxBackend struct {
 	mu       sync.Mutex
 	entries  []durableEntry
 	pending  map[string]int
+
+	writeSet        InboxWriteSet
+	writeSetEntries []durableEntry
+	writeSetPending map[string]int
+	writeSetOwner   string
+	writeSetTTL     time.Duration
 }
 
 // NewDurableInboxBackend creates the backend plugged in via
@@ -197,6 +219,185 @@ func (b *durableInboxBackend) AdmitStored(item InboxItem, seq int64) {
 	b.pending[item.NodeID]++
 }
 
+// WriteSetSupported reports whether the backing store can transactionally
+// commit the post-execution write-set. Custom stores that do not implement
+// InboxWriteSetStore keep the legacy per-statement autocommit behavior.
+func (b *durableInboxBackend) WriteSetSupported() bool {
+	_, ok := b.store.(InboxWriteSetStore)
+	return ok
+}
+
+func copyDurablePending(in map[string]int) map[string]int {
+	out := make(map[string]int, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+// BeginWriteSet opens the store transaction and snapshots the in-memory queue
+// shape. The snapshot lets a definite pre-commit rollback remove downstream
+// entries whose database rows never committed. Node execution has already
+// finished by this point, so the transaction never spans user code.
+func (b *durableInboxBackend) BeginWriteSet(ctx context.Context) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.writeSet != nil {
+		return fmt.Errorf("durable inbox write-set already active")
+	}
+	factory, ok := b.store.(InboxWriteSetStore)
+	if !ok {
+		return fmt.Errorf("durable inbox store does not support write-set transactions")
+	}
+	writeSet, err := factory.BeginInboxWriteSet(ctx)
+	if err != nil {
+		return err
+	}
+	b.writeSet = writeSet
+	b.writeSetEntries = append([]durableEntry(nil), b.entries...)
+	b.writeSetPending = copyDurablePending(b.pending)
+	b.writeSetOwner = b.claimant
+	b.writeSetTTL = b.claimTTL
+	return nil
+}
+
+func (b *durableInboxBackend) restoreWriteSetSnapshotLocked() {
+	b.entries = append([]durableEntry(nil), b.writeSetEntries...)
+	b.pending = copyDurablePending(b.writeSetPending)
+}
+
+func (b *durableInboxBackend) clearWriteSetLocked() {
+	b.writeSet = nil
+	b.writeSetEntries = nil
+	b.writeSetPending = nil
+	b.writeSetOwner = ""
+	b.writeSetTTL = 0
+}
+
+func (b *durableInboxBackend) rollbackWriteSetLocked() error {
+	writeSet := b.writeSet
+	if writeSet == nil {
+		return nil
+	}
+	rollbackErr := writeSet.Rollback()
+	b.restoreWriteSetSnapshotLocked()
+	b.clearWriteSetLocked()
+	return rollbackErr
+}
+
+// RollbackWriteSet rolls back a definite pre-commit failure and restores the
+// queue entries snapshot taken at BeginWriteSet. The engine invokes the claim
+// release compensation separately because it knows the consumed row seq.
+func (b *durableInboxBackend) RollbackWriteSet() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.rollbackWriteSetLocked()
+}
+
+// RequeueWriteSetItem returns the consumed row to the front of this
+// traversal-local queue after a write-set failure. No new database row is
+// inserted: seq still identifies the original durable row. If an ambiguous
+// commit actually deleted that row, the later dequeue claim simply misses and
+// the local copy is dropped; if the write-set rolled back, the claim succeeds
+// and the slice is retried instead of being stranded outside every runner's
+// memory queue.
+func (b *durableInboxBackend) RequeueWriteSetItem(item InboxItem, seq int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	entry := durableEntry{item: item, seq: seq}
+	b.entries = append([]durableEntry{entry}, b.entries...)
+	b.pending[item.NodeID]++
+}
+
+// ReleaseWriteSetClaim reopens the consumed row after a definite local
+// rollback. The store implementation applies the owner predicate, so this
+// compensation cannot steal a row that another runner has already claimed.
+func (b *durableInboxBackend) ReleaseWriteSetClaim(seq int64) error {
+	if seq <= 0 {
+		return nil
+	}
+	releaser, ok := b.store.(interface {
+		ReleaseInboxClaim(string, int64, string) error
+	})
+	if !ok {
+		return nil
+	}
+	return releaser.ReleaseInboxClaim(b.workflowID, seq, b.claimant)
+}
+
+// CommitWriteSet confirms the still-held claim, deletes the consumed row and
+// commits every downstream insert buffered since BeginWriteSet. Errors before
+// Commit are definite rollbacks and restore the queue snapshot. An error from
+// Commit itself is ambiguous (the database may or may not have durably
+// committed), so the in-memory entries are retained: rows that did commit can
+// be claimed normally, while rows that did not commit simply fail their later
+// claim check and are skipped.
+func (b *durableInboxBackend) CommitWriteSet(ackSeq int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	writeSet := b.writeSet
+	if writeSet == nil {
+		return fmt.Errorf("durable inbox write-set is not active")
+	}
+	if ackSeq > 0 {
+		confirmed, err := writeSet.ConfirmInboxClaim(b.workflowID, ackSeq, b.writeSetOwner, b.writeSetTTL)
+		if err != nil {
+			rollbackErr := b.rollbackWriteSetLocked()
+			if rollbackErr != nil {
+				return fmt.Errorf("confirm inbox claim: %v (rollback: %v)", err, rollbackErr)
+			}
+			return fmt.Errorf("confirm inbox claim: %w", err)
+		}
+		if !confirmed {
+			rollbackErr := b.rollbackWriteSetLocked()
+			if rollbackErr != nil {
+				return fmt.Errorf("inbox claim no longer owned by this runner (rollback: %v)", rollbackErr)
+			}
+			return fmt.Errorf("inbox claim no longer owned by this runner")
+		}
+		if err := writeSet.DeleteInboxItem(b.workflowID, ackSeq); err != nil {
+			rollbackErr := b.rollbackWriteSetLocked()
+			if rollbackErr != nil {
+				return fmt.Errorf("ack inbox row in write-set: %v (rollback: %v)", err, rollbackErr)
+			}
+			return fmt.Errorf("ack inbox row in write-set: %w", err)
+		}
+	}
+	// Pipeline the next row's lease into this slice's commit when possible.
+	// This preserves one write commit per steady-state processing slice without
+	// holding a transaction or row lock across node execution: the claim
+	// commits here, execution starts only after Commit returns. The consumed
+	// row is confirmed and acked first, and only a higher-seq next row is
+	// pre-claimed, so concurrent slices touch claim rows in ascending seq order
+	// instead of inviting cross-row lock-order deadlocks on InnoDB.
+	if len(b.entries) > 0 && b.entries[0].seq > ackSeq && !b.entries[0].preclaimed && b.writeSetOwner != "" && b.writeSetTTL > 0 {
+		preclaimed, err := writeSet.ClaimInboxItem(b.workflowID, b.entries[0].seq, b.writeSetOwner, b.writeSetTTL)
+		if err != nil {
+			rollbackErr := b.rollbackWriteSetLocked()
+			if rollbackErr != nil {
+				return fmt.Errorf("pre-claim next inbox row: %v (rollback: %v)", err, rollbackErr)
+			}
+			return fmt.Errorf("pre-claim next inbox row: %w", err)
+		}
+		if preclaimed {
+			b.entries[0].preclaimed = true
+		}
+	}
+	if err := writeSet.Commit(); err != nil {
+		// Ambiguous commit outcome: retain memory entries as explained above,
+		// but clear optimistic preclaim markers. If the commit really landed,
+		// the normal dequeue claim is an owner re-claim; if it did not, the row
+		// must be claimed normally before any user code may execute.
+		for i := range b.entries {
+			b.entries[i].preclaimed = false
+		}
+		b.clearWriteSetLocked()
+		return err
+	}
+	b.clearWriteSetLocked()
+	return nil
+}
+
 // Enqueue persists durable-node items first, then appends the entry.
 func (b *durableInboxBackend) Enqueue(item InboxItem) error {
 	b.mu.Lock()
@@ -209,7 +410,13 @@ func (b *durableInboxBackend) Enqueue(item InboxItem) error {
 			Payload:    item.Payload,
 			EnqueuedAt: time.Now(),
 		}
-		if err := b.store.SaveInboxItem(stored); err != nil {
+		var err error
+		if b.writeSet != nil {
+			err = b.writeSet.SaveInboxItem(stored)
+		} else {
+			err = b.store.SaveInboxItem(stored)
+		}
+		if err != nil {
 			return fmt.Errorf("durable inbox persist failed: %w", err)
 		}
 		seq = stored.Seq
@@ -233,7 +440,11 @@ func (b *durableInboxBackend) Dequeue() (InboxItem, bool, error) {
 	for len(b.entries) > 0 {
 		entry := b.entries[0]
 		if entry.seq > 0 {
-			if claims && b.claimant != "" && b.claimTTL > 0 {
+			if entry.preclaimed {
+				// The previous slice committed this row's claim in its write-set.
+				// No second autocommit claim is needed before execution.
+				entry.item.Seq = entry.seq
+			} else if claims && b.claimant != "" && b.claimTTL > 0 {
 				claimed, err := claimer.ClaimInboxItem(b.workflowID, entry.seq, b.claimant, b.claimTTL)
 				if err != nil {
 					return InboxItem{}, false, fmt.Errorf("durable inbox claim failed: %w", err)
@@ -278,7 +489,13 @@ func (b *durableInboxBackend) RemoveOldest(nodeID string) (InboxItem, bool, erro
 			continue
 		}
 		if entry.seq > 0 {
-			if err := b.store.DeleteInboxItem(b.workflowID, entry.seq); err != nil {
+			var err error
+			if b.writeSet != nil {
+				err = b.writeSet.DeleteInboxItem(b.workflowID, entry.seq)
+			} else {
+				err = b.store.DeleteInboxItem(b.workflowID, entry.seq)
+			}
+			if err != nil {
 				return InboxItem{}, false, fmt.Errorf("durable inbox ack failed: %w", err)
 			}
 		}
@@ -299,7 +516,11 @@ func (b *durableInboxBackend) Pending(nodeID string) (int, error) {
 // Close intentionally does NOT delete persisted rows: entries still
 // queued when the traversal ends (stop, crash) are exactly what the
 // next run's requeueDurable recovers.
-func (b *durableInboxBackend) Close() error { return nil }
+func (b *durableInboxBackend) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.rollbackWriteSetLocked()
+}
 
 // ParseDurableFlag normalizes an "inboxDurable" config value. It
 // accepts booleans, truthy strings ("true"/"yes"/"1"/"on") and
