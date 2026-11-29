@@ -119,6 +119,48 @@ func waitForSignalCount(t *testing.T, store *nodestore.EntityCoordinationStore, 
 	t.Fatalf("signal %q did not reach count %d: %+v ok=%v", key, want, signal, ok)
 }
 
+func waitForWaiterCount(t *testing.T, store *nodestore.EntityCoordinationStore, workflowID, nodeID string, want int, timeout time.Duration) []nodestore.CoordinationWaiter {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		waiters, err := store.Waiters(context.Background(), workflowID, nodeID)
+		if err == nil && len(waiters) == want {
+			return waiters
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	waiters, err := store.Waiters(context.Background(), workflowID, nodeID)
+	t.Fatalf("waiters for %s/%s did not reach count %d: %+v err=%v", workflowID, nodeID, want, waiters, err)
+	return nil
+}
+
+func waitForSignalRemoved(t *testing.T, store *nodestore.EntityCoordinationStore, key string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if _, ok, err := store.Signal(context.Background(), key); err == nil && !ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	signal, ok, err := store.Signal(context.Background(), key)
+	t.Fatalf("signal %q was not removed after target-sized consumption: %+v ok=%v err=%v", key, signal, ok, err)
+}
+
+func waitForDurableInboxEmpty(t *testing.T, store DurableInboxStore, workflowID string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		rows, err := store.LoadInbox(workflowID)
+		if err == nil && len(rows) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	rows, err := store.LoadInbox(workflowID)
+	t.Fatalf("durable inbox for %s did not drain: %+v err=%v", workflowID, rows, err)
+}
+
 func waitForDebugNodeValues(engine *WorkflowEngine, workflowID, nodeID string, n int, timeout time.Duration) []string {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -141,18 +183,11 @@ func TestWaitNotifyFlowReleasesOnlyAtTargetCount(t *testing.T) {
 	t.Cleanup(func() { _ = engine.StopWorkflow(workflow.GetID()) })
 
 	injectText(t, engine, workflow.GetID(), "injWait", "parked")
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		waiters, _ := store.Waiters(context.Background(), workflow.GetID(), "wait")
-		if len(waiters) == 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	waiters, _ := store.Waiters(context.Background(), workflow.GetID(), "wait")
+	waiters := waitForWaiterCount(t, store, workflow.GetID(), "wait", 1, 2*time.Second)
 	if len(waiters) != 1 {
 		t.Fatalf("message was not durably parked: %+v", waiters)
 	}
+	waitForDurableInboxEmpty(t, engine.DurableInboxStore, workflow.GetID(), 2*time.Second)
 
 	injectNotify(t, engine, workflow.GetID(), "alpha")
 	waitForSignalCount(t, store, "job-42", 1, 10*time.Second)
@@ -169,10 +204,8 @@ func TestWaitNotifyFlowReleasesOnlyAtTargetCount(t *testing.T) {
 	if len(got) != 1 || got[0] != "parked" {
 		t.Fatalf("released payload wrong: %v", got)
 	}
-	if _, ok, _ := store.Signal(context.Background(), "job-42"); ok {
-		t.Fatal("target-sized consumption should remove the zero-count signal")
-	}
-	waiters, _ = store.Waiters(context.Background(), workflow.GetID(), "wait")
+	waitForSignalRemoved(t, store, "job-42", 2*time.Second)
+	waiters = waitForWaiterCount(t, store, workflow.GetID(), "wait", 0, 2*time.Second)
 	if len(waiters) != 0 {
 		t.Fatalf("released waiter still parked: %+v", waiters)
 	}
@@ -224,15 +257,16 @@ func TestWaitNotifyRestartPreservesWaiterAndSignalCount(t *testing.T) {
 		t.Fatalf("first deploy failed: %v", err)
 	}
 	injectText(t, engine1, workflow.GetID(), "injWait", "restart-safe")
+	waiters := waitForWaiterCount(t, store1, workflow.GetID(), "wait", 1, 2*time.Second)
+	waitForDurableInboxEmpty(t, engine1.DurableInboxStore, workflow.GetID(), 2*time.Second)
 	injectNotify(t, engine1, workflow.GetID(), "before-restart")
 	waitForSignalCount(t, store1, "job-42", 1, 10*time.Second)
 	signal, ok, err := store1.Signal(ctx, "job-42")
 	if err != nil || !ok || signal.Count != 1 {
 		t.Fatalf("pre-restart signal = %+v ok=%v err=%v", signal, ok, err)
 	}
-	waiters, err := store1.Waiters(ctx, workflow.GetID(), "wait")
-	if err != nil || len(waiters) != 1 {
-		t.Fatalf("pre-restart waiters = %+v err=%v", waiters, err)
+	if len(waiters) != 1 {
+		t.Fatalf("pre-restart waiters = %+v", waiters)
 	}
 	if err := engine1.StopWorkflow(workflow.GetID()); err != nil {
 		t.Fatalf("stop first engine: %v", err)
@@ -338,18 +372,8 @@ func TestWaitEmissionFailureRequeuesAndLaterReleases(t *testing.T) {
 	}
 
 	injectText(t, engine, workflow.GetID(), "injWait", "retry-me")
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		waiters, _ := coordinationStore.Waiters(context.Background(), workflow.GetID(), "wait")
-		if len(waiters) == 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	waiters, err := coordinationStore.Waiters(context.Background(), workflow.GetID(), "wait")
-	if err != nil || len(waiters) != 1 {
-		t.Fatalf("parked waiter missing before forced failure: len=%d err=%v", len(waiters), err)
-	}
+	_ = waitForWaiterCount(t, coordinationStore, workflow.GetID(), "wait", 1, 2*time.Second)
+	waitForDurableInboxEmpty(t, engine.DurableInboxStore, workflow.GetID(), 2*time.Second)
 
 	// Once the message is parked, make every downstream durable inbox write
 	// fail and satisfy the signal directly. The wait row must be nacked and
@@ -361,9 +385,9 @@ func TestWaitEmissionFailureRequeuesAndLaterReleases(t *testing.T) {
 	if err := coordinationStore.IncrementSignal(context.Background(), "job-42", nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	deadline = time.Now().Add(2 * time.Second)
+	failureDeadline := time.Now().Add(2 * time.Second)
 	observedFailure := false
-	for time.Now().Before(deadline) {
+	for time.Now().Before(failureDeadline) {
 		_, _, events, _ := engine.GetWorkflowSnapshot(workflow.GetID(), 0)
 		for _, ev := range events {
 			if ev.NodeID == "wait" && ev.Level == "error" && strings.Contains(ev.Message, "waiter requeued for retry") {
@@ -379,10 +403,7 @@ func TestWaitEmissionFailureRequeuesAndLaterReleases(t *testing.T) {
 	if !observedFailure {
 		t.Fatal("forced downstream failure was not exercised by the wait poller")
 	}
-	waiters, err = coordinationStore.Waiters(context.Background(), workflow.GetID(), "wait")
-	if err != nil || len(waiters) != 1 {
-		t.Fatalf("forced emission failure lost the waiter: len=%d err=%v", len(waiters), err)
-	}
+	_ = waitForWaiterCount(t, coordinationStore, workflow.GetID(), "wait", 1, 2*time.Second)
 	if got := debugNodeValues(engine, workflow.GetID(), "dbg"); len(got) != 0 {
 		t.Fatalf("failed durable emission must not reach debug: %v", got)
 	}
@@ -391,7 +412,7 @@ func TestWaitEmissionFailureRequeuesAndLaterReleases(t *testing.T) {
 		t.Fatalf("stop failed-deployment engine: %v", err)
 	}
 	time.Sleep(50 * time.Millisecond)
-	engine.DurableInboxStore = NewFakeDurableStore()
+	durable.fail.Store(false)
 	if _, err := engine.DeployWorkflow(context.Background(), workflow, nil); err != nil {
 		t.Fatalf("recovery deploy failed: %v", err)
 	}

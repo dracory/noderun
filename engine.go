@@ -1509,17 +1509,22 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		outEdges[edge.GetSource()] = append(outEdges[edge.GetSource()], edge)
 	}
 
+	// Traveller journal (Phase 1, observability only): resolves the
+	// engine/workflow options into an isolated store view and tracks
+	// parked inputs for join lineage. The view exists even when disabled
+	// so concurrent traversals cannot overwrite one another's options.
+	travel := e.newJournalRuntime(workflow)
+	var journalStore DurableInboxStore
+	if travel != nil {
+		journalStore = travel.store
+	}
+
 	// The traversal queue lives behind the per-node inbox abstraction:
 	// offers honor each node's configured capacity + overflow policy
 	// (see inbox.go). With no capacity configured the inbox is
 	// unbounded and ordering is identical to a plain FIFO.
-	inboxes := e.newInbox(workflowID, workflow)
+	inboxes := e.newInboxWithStore(workflowID, workflow, journalStore)
 	defer inboxes.close()
-
-	// Traveller journal (Phase 1, observability only): resolves the
-	// engine/workflow options onto the store and tracks parked inputs
-	// for join lineage. Nil when disabled or the store cannot journal.
-	travel := e.newJournalRuntime(workflow)
 
 	// The step quota counts node EXECUTIONS, not messages — a
 	// legitimate fan-out enqueues many items but each still executes
@@ -1557,7 +1562,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 			p.GetMetadata()[stepCountMetaKey] = executions
 			// With the journal on, every persisted hop needs a stable
 			// instance identity before the arrive row is written.
-			if travel != nil && p.GetID() == "" {
+			if travel.enabled() && p.GetID() == "" {
 				p.SetID(nodebase.GenerateID())
 			}
 		}
@@ -1694,7 +1699,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 						fanoutFailed = true
 						break
 					}
-					if travel != nil && (lastOffer == nil || lastOffer.dropped == nil) {
+					if travel.enabled() && (lastOffer == nil || lastOffer.dropped == nil) {
 						emitted = append(emitted, journalEmitted{
 							ToNodeID:   edge.GetTarget(),
 							Port:       edgePort(edge),
@@ -1714,7 +1719,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		// emission, parked join inputs and the outcome. Built before the
 		// commit so RecordJournalSlice lands inside the write-set.
 		var journalSlice *JournalSlice
-		if travel != nil && item.ID != "" {
+		if travel.enabled() && item.ID != "" {
 			inputID := ""
 			if in != nil {
 				inputID = in.GetID()

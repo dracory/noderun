@@ -54,6 +54,15 @@ type journalRuntime struct {
 	engine     *WorkflowEngine
 	workflowID string
 	opts       JournalOptions
+	store      *nodestore.EntityInboxStore
+}
+
+// enabled reports whether this traversal writes journal entities. The
+// runtime may exist while disabled: its store view still carries the
+// disabled options so a shared base store cannot leak another
+// traversal's configuration into this workflow.
+func (j *journalRuntime) enabled() bool {
+	return j != nil && j.opts.Enabled
 }
 
 const journalMaxParked = 256
@@ -131,38 +140,42 @@ func (e *WorkflowEngine) journalOptionsFor(workflow nodestore.WorkflowInterface)
 	return opts.Normalized()
 }
 
-// newJournalRuntime installs the resolved options on the store and
-// returns the per-traversal journal state (parked-input tracking for
-// join lineage). Nil means no journal writes this traversal.
+// newJournalRuntime resolves the workflow options into an isolated
+// per-traversal store view and returns the journal state (parked-input
+// tracking for join lineage). Nil means the durable store cannot provide
+// isolated journal views; a disabled runtime still carries a disabled
+// view so concurrent traversals cannot overwrite one another's options.
 func (e *WorkflowEngine) newJournalRuntime(workflow nodestore.WorkflowInterface) *journalRuntime {
+	// Only the concrete store itself may provide the view. A test or
+	// embedding wrapper can inherit WithJournalOptions while overriding
+	// write-set behavior; using the embedded method here would discard
+	// that override, so wrapped stores deliberately keep journaling off.
+	if _, exact := e.DurableInboxStore.(*nodestore.EntityInboxStore); !exact {
+		return nil
+	}
 	configurator, ok := e.DurableInboxStore.(interface {
-		SetJournalOptions(JournalOptions)
+		WithJournalOptions(JournalOptions) *nodestore.EntityInboxStore
 	})
 	if !ok {
 		return nil
 	}
 	opts := e.journalOptionsFor(workflow)
-	// Always push the resolved options: a store shared between engines
-	// must not keep journaling for a workflow that turned it off.
-	configurator.SetJournalOptions(opts)
+	store := configurator.WithJournalOptions(opts)
+	runtime := &journalRuntime{engine: e, workflowID: workflow.GetID(), opts: opts, store: store}
 	if !opts.Enabled {
-		return nil
+		return runtime
 	}
 	// Bounded retention sweep, at most once per hour per engine.
-	if sweeper, ok := e.DurableInboxStore.(interface {
-		SweepJournal(context.Context) error
-	}); ok {
-		last := e.travelJournalSweepAt.Load()
-		now := time.Now()
-		if last == 0 || now.UnixNano()-last > int64(time.Hour) {
-			if e.travelJournalSweepAt.CompareAndSwap(last, now.UnixNano()) {
-				if err := sweeper.SweepJournal(context.Background()); err != nil {
-					logJournalError("retention sweep", err.Error())
-				}
+	last := e.travelJournalSweepAt.Load()
+	now := time.Now()
+	if last == 0 || now.UnixNano()-last > int64(time.Hour) {
+		if e.travelJournalSweepAt.CompareAndSwap(last, now.UnixNano()) {
+			if err := store.SweepJournal(context.Background()); err != nil {
+				logJournalError("retention sweep", err.Error())
 			}
 		}
 	}
-	return &journalRuntime{engine: e, workflowID: workflow.GetID(), opts: opts}
+	return runtime
 }
 
 // recordJournalSlice hands the assembled slice facts to the write-set.
@@ -176,16 +189,10 @@ func (e *WorkflowEngine) recordJournalSlice(writeSet sliceWriteSetController, sl
 // journalReleased appends an autocommit released event after the slice
 // claim was reopened. Failures are logged, never fatal.
 func (e *WorkflowEngine) journalReleased(travel *journalRuntime, workflowID string, in nodestore.MessageInterface, nodeID, reason string) {
-	if travel == nil || in == nil || in.GetID() == "" {
+	if !travel.enabled() || in == nil || in.GetID() == "" {
 		return
 	}
-	releaser, ok := e.DurableInboxStore.(interface {
-		JournalReleased(workflowID, instanceID, nodeID, runnerID, reason string) error
-	})
-	if !ok {
-		return
-	}
-	if err := releaser.JournalReleased(workflowID, in.GetID(), nodeID, e.runnerID(), reason); err != nil {
+	if err := travel.store.JournalReleased(workflowID, in.GetID(), nodeID, e.runnerID(), reason); err != nil {
 		logJournalError("released event", err.Error())
 	}
 }

@@ -284,12 +284,23 @@ func (b *inbox) ack(id string) error {
 // engine defaults, flow-level defaults (workflow.GetView() keys) and
 // per-node overrides (node.GetData() keys) into nodeInboxConfigs.
 func (e *WorkflowEngine) newInbox(workflowID string, workflow nodestore.WorkflowInterface) *inbox {
+	return e.newInboxWithStore(workflowID, workflow, nil)
+}
+
+// newInboxWithStore is newInbox with an optional per-traversal durable
+// store view. The traveller journal uses views so workflow-specific
+// options stay isolated while all persistence semantics remain shared.
+func (e *WorkflowEngine) newInboxWithStore(workflowID string, workflow nodestore.WorkflowInterface, storeOverride DurableInboxStore) *inbox {
+	durableStore := e.DurableInboxStore
+	if storeOverride != nil {
+		durableStore = storeOverride
+	}
 	// Durable-by-default (GOD ruling 2026-11-24): a configured
 	// DurableInboxStore persists EVERY node inbox — the superseded
 	// inboxDurable flags are no longer consulted. An engine with no
 	// store keeps pure-memory inboxes (standalone dev without a DB).
 	durableSet := map[string]bool{}
-	if e.DurableInboxStore != nil {
+	if durableStore != nil {
 		for _, node := range workflow.GetNodes() {
 			durableSet[node.GetID()] = true
 		}
@@ -299,8 +310,8 @@ func (e *WorkflowEngine) newInbox(workflowID string, workflow nodestore.Workflow
 	if e.InboxBackendFactory != nil {
 		backend = e.InboxBackendFactory(workflowID)
 	}
-	if backend == nil && e.DurableInboxStore != nil {
-		backend = NewDurableInboxBackend(workflowID, e.DurableInboxStore)
+	if backend == nil && durableStore != nil {
+		backend = NewDurableInboxBackend(workflowID, durableStore)
 	}
 	if backend == nil {
 		backend = newMemInboxBackend()

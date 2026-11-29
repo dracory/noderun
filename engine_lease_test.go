@@ -137,8 +137,10 @@ func TestStopWorkflowReleasesLease(t *testing.T) {
 	engine.RunnerID = "runner-a"
 	engine.LeaseStore = store
 
-	if _, err := engine.ExecuteWorkflow(context.Background(), leaseTestWorkflow("wf-1"), &Message{}); err != nil {
-		t.Fatalf("ExecuteWorkflow failed: %v", err)
+	workflow := leaseTestWorkflow("wf-1")
+	workflow.Nodes = []Node{{ID: "inj", Type: "inject", Data: map[string]interface{}{}}}
+	if _, err := engine.DeployWorkflow(context.Background(), workflow, &Message{}); err != nil {
+		t.Fatalf("DeployWorkflow failed: %v", err)
 	}
 	if err := engine.StopWorkflow("wf-1"); err != nil {
 		t.Fatalf("StopWorkflow failed: %v", err)
