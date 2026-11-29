@@ -4,7 +4,6 @@ package integrationtests
 
 import (
 	"context"
-	"database/sql"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,20 +14,93 @@ import (
 	"github.com/dracory/nodestore"
 )
 
-// journalCount runs a COUNT(*) against a journal table with the
-// dialect's placeholders.
-func journalCount(t *testing.T, db *sql.DB, dialect, query string, args ...any) int {
+const (
+	journalInstanceType = "noderun_journal_instance"
+	journalEventType    = "noderun_journal_event"
+	journalEdgeType     = "noderun_journal_edge"
+)
+
+// journalCount counts journal entities of one type for the target workflow,
+// optionally requiring exact attribute values. Assertions go through the
+// entitystore API instead of coupling the tests to the EAV table layout.
+func journalCount(t *testing.T, target *testDatabase, entityType string, required map[string]string) int {
 	t.Helper()
-	var n int
-	if err := db.QueryRow(query, args...).Scan(&n); err != nil {
-		t.Fatalf("journal count %q: %v", query, err)
+	entities, err := target.entityStore.EntityListByAttribute(context.Background(), entityType, "workflow_id", target.workflow)
+	if err != nil {
+		t.Fatalf("list journal %s entities: %v", entityType, err)
 	}
-	return n
+	count := 0
+	for _, entity := range entities {
+		attrs, err := entityAttributesMap(target, entity.ID())
+		if err != nil {
+			t.Fatalf("read journal %s attributes %s: %v", entityType, entity.ID(), err)
+		}
+		matches := true
+		for key, want := range required {
+			if attrs[key] != want {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			count++
+		}
+	}
+	return count
+}
+
+// journalOrphanEdgeCount counts lineage edges whose child instance no longer
+// exists. A rolled-back write-set must not leave this shape behind.
+func journalOrphanEdgeCount(t *testing.T, target *testDatabase) int {
+	t.Helper()
+	entities, err := target.entityStore.EntityListByAttribute(context.Background(), journalEdgeType, "workflow_id", target.workflow)
+	if err != nil {
+		t.Fatalf("list journal edges: %v", err)
+	}
+	orphans := 0
+	for _, edge := range entities {
+		attrs, err := entityAttributesMap(target, edge.ID())
+		if err != nil {
+			t.Fatalf("read journal edge attributes %s: %v", edge.ID(), err)
+		}
+		childID := attrs["child_instance_id"]
+		if childID == "" {
+			orphans++
+			continue
+		}
+		child, err := target.entityStore.EntityFindByID(context.Background(), childID)
+		if err != nil {
+			t.Fatalf("find journal child instance %s: %v", childID, err)
+		}
+		if child == nil {
+			orphans++
+		}
+	}
+	return orphans
+}
+
+func journalMissingPayloadHashCount(t *testing.T, target *testDatabase) int {
+	t.Helper()
+	entities, err := target.entityStore.EntityListByAttribute(context.Background(), journalInstanceType, "workflow_id", target.workflow)
+	if err != nil {
+		t.Fatalf("list journal instances: %v", err)
+	}
+	missing := 0
+	for _, entity := range entities {
+		attrs, err := entityAttributesMap(target, entity.ID())
+		if err != nil {
+			t.Fatalf("read journal instance attributes %s: %v", entity.ID(), err)
+		}
+		if attrs["payload_hash"] == "" {
+			missing++
+		}
+	}
+	return missing
 }
 
 func journalWaitDrain(t *testing.T, target *testDatabase) {
 	t.Helper()
-	if _, err := waitForInboxRowCount(target.sqlDB, target.dialect, target.workflow, 0, 20*time.Second); err != nil {
+	if _, err := waitForInboxRowCount(target, 0, 20*time.Second); err != nil {
 		t.Fatalf("journal drain on %s: %v", target.name, err)
 	}
 	// Journal rows commit in the same slice transaction, so a drained
@@ -83,36 +155,29 @@ func TestJournalReflectsProcessing(t *testing.T) {
 			defer func() { _ = engine.StopWorkflow(target.workflow) }()
 			journalWaitDrain(t, target)
 
-			wf := placeholder(target.dialect, 1)
-			instances := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_instances WHERE workflow_id = "+wf, target.workflow)
+			instances := journalCount(t, target, journalInstanceType, nil)
 			if instances < 2 {
 				t.Fatalf("%s: expected root+child instances, got %d", kind, instances)
 			}
-			arrived := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_travel_events WHERE workflow_id = "+wf+" AND event_type = 'arrived'", target.workflow)
+			arrived := journalCount(t, target, journalEventType, map[string]string{"event_type": "arrived"})
 			if arrived < 2 {
 				t.Fatalf("%s: expected arrived events for both hops, got %d", kind, arrived)
 			}
-			completed := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_travel_events WHERE workflow_id = "+wf+" AND event_type = 'completed'", target.workflow)
+			completed := journalCount(t, target, journalEventType, map[string]string{"event_type": "completed"})
 			if completed < 1 {
 				t.Fatalf("%s: expected completed events, got %d", kind, completed)
 			}
-			claimed := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_travel_events WHERE workflow_id = "+wf+" AND event_type = 'claimed'", target.workflow)
+			claimed := journalCount(t, target, journalEventType, map[string]string{"event_type": "claimed"})
 			if claimed < 1 {
 				t.Fatalf("%s: lifecycle tier must record claim receipts, got %d", kind, claimed)
 			}
-			edges := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_lineage_edges WHERE workflow_id = "+wf+" AND edge_type = 'transform'", target.workflow)
+			edges := journalCount(t, target, journalEdgeType, map[string]string{"edge_type": "transform"})
 			if edges != 1 {
 				t.Fatalf("%s: one-in-one-out hop must record one transform edge, got %d", kind, edges)
 			}
-			// Payload hash + size recorded on every instance row.
-			if got := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_instances WHERE workflow_id = "+wf+" AND (payload_hash IS NULL OR payload_hash = '')", target.workflow); got != 0 {
-				t.Fatalf("%s: %d instance rows missing payload hash", kind, got)
+			// Payload hash + size recorded on every instance entity.
+			if got := journalMissingPayloadHashCount(t, target); got != 0 {
+				t.Fatalf("%s: %d instance entities missing payload hash", kind, got)
 			}
 			t.Logf("journal %s: instances=%d arrived=%d completed=%d claimed=%d transformEdges=%d",
 				kind, instances, arrived, completed, claimed, edges)
@@ -130,19 +195,18 @@ func TestJournalDisabledWritesNothing(t *testing.T) {
 			engine := bootJournalEngine(t, target, "journal-off-"+kind, noderunner.JournalOptions{Enabled: false})
 			defer func() { _ = engine.StopWorkflow(target.workflow) }()
 			journalWaitDrain(t, target)
-			wf := placeholder(target.dialect, 1)
-			for _, table := range []string{"message_instances", "message_travel_events", "message_lineage_edges"} {
-				if got := journalCount(t, target.sqlDB, target.dialect,
-					"SELECT COUNT(*) FROM "+table+" WHERE workflow_id = "+wf, target.workflow); got != 0 {
-					t.Fatalf("%s: journal disabled but %s holds %d rows", kind, table, got)
+			for _, entityType := range []string{journalInstanceType, journalEventType, journalEdgeType} {
+				if got := journalCount(t, target, entityType, nil); got != 0 {
+					t.Fatalf("%s: journal disabled but %s holds %d entities", kind, entityType, got)
 				}
 			}
 		})
 	}
 }
 
-// journalFailType emits one valid child then an unmarshalable sibling
-// inside the same slice, forcing a write-set rollback on every attempt.
+// journalFailType emits two valid children inside the same slice. The store
+// wrapper fails the second inbox entity create during the transaction flush,
+// forcing a real write-set rollback on every attempt.
 const journalFailType = "integration-journal-fail-producer"
 
 type journalFailController struct {
@@ -162,7 +226,7 @@ func (n *journalFailNode) Execute(_ context.Context, input nodestore.MessageInte
 func (n *journalFailNode) Expand(output nodestore.MessageInterface) []nodestore.MessageInterface {
 	return []nodestore.MessageInterface{
 		nodestore.NewMessage().SetPayload("valid-child"),
-		nodestore.NewMessage().SetPayload(map[string]any{"bad": func() {}}),
+		nodestore.NewMessage().SetPayload("flush-failure-trigger"),
 	}
 }
 
@@ -175,6 +239,7 @@ func TestJournalMidSliceFailureNoOrphans(t *testing.T) {
 		kind := kind
 		t.Run(kind, func(t *testing.T) {
 			target := openTestDatabase(t, kind)
+			target.store = nodestore.NewEntityInboxStore(newFailNthInboxCreateStore(target.entityStore, 2, -1), target.sqlDB, target.dialect)
 			controller := &journalFailController{}
 			engine := noderunner.NewWorkflowEngine()
 			engine.RunnerID = "journal-fail-runner-" + kind
@@ -200,7 +265,11 @@ func TestJournalMidSliceFailureNoOrphans(t *testing.T) {
 				t.Fatalf("deploy on %s: %v", kind, err)
 			}
 			defer func() { _ = engine.StopWorkflow(target.workflow) }()
-			engine.ExecuteDownstream(context.Background(), target.workflow, "src", workflow,
+			// This slice deliberately fails forever, so the traversal never
+			// drains. Execute it asynchronously; a synchronous call would
+			// legitimately retry inside ExecuteDownstream and never reach the
+			// assertions.
+			go engine.ExecuteDownstream(context.Background(), target.workflow, "src", workflow,
 				nodestore.NewMessage().SetPayload("payload"), nil)
 
 			// Let several rolled-back attempts accumulate, then prove
@@ -210,20 +279,16 @@ func TestJournalMidSliceFailureNoOrphans(t *testing.T) {
 			})
 			time.Sleep(300 * time.Millisecond)
 
-			if got := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_instances WHERE workflow_id = "+placeholder(target.dialect, 1)+" AND location_node_id = 'sink'", target.workflow); got != 0 {
-				t.Fatalf("%s: rolled-back slices left %d orphan instance rows at sink", kind, got)
+			if got := journalCount(t, target, journalInstanceType, map[string]string{"location_node_id": "sink"}); got != 0 {
+				t.Fatalf("%s: rolled-back slices left %d orphan instance entities at sink", kind, got)
 			}
-			if got := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_travel_events WHERE workflow_id = "+placeholder(target.dialect, 1)+" AND to_node_id = 'sink'", target.workflow); got != 0 {
+			if got := journalCount(t, target, journalEventType, map[string]string{"to_node_id": "sink"}); got != 0 {
 				t.Fatalf("%s: rolled-back slices left %d orphan events at sink", kind, got)
 			}
-			if got := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_lineage_edges WHERE workflow_id = "+placeholder(target.dialect, 1)+" AND child_instance_id IN (SELECT id FROM message_instances WHERE location_node_id = 'sink')", target.workflow); got != 0 {
-				t.Fatalf("%s: rolled-back slices left %d orphan edges", kind, got)
+			if got := journalOrphanEdgeCount(t, target); got != 0 {
+				t.Fatalf("%s: rolled-back slices left %d orphan lineage edges", kind, got)
 			}
-			released := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_travel_events WHERE workflow_id = "+placeholder(target.dialect, 1)+" AND event_type = 'released'", target.workflow)
+			released := journalCount(t, target, journalEventType, map[string]string{"event_type": "released"})
 			if released < 1 {
 				t.Fatalf("%s: rolled-back claims must leave released journal receipts, got %d", kind, released)
 			}
@@ -242,18 +307,15 @@ func TestJournalCascadeOnWorkflowDelete(t *testing.T) {
 			engine := bootJournalEngine(t, target, "journal-cascade-"+kind, noderunner.JournalOptions{Enabled: true})
 			journalWaitDrain(t, target)
 			_ = engine.StopWorkflow(target.workflow)
-			wf := placeholder(target.dialect, 1)
-			if got := journalCount(t, target.sqlDB, target.dialect,
-				"SELECT COUNT(*) FROM message_travel_events WHERE workflow_id = "+wf, target.workflow); got == 0 {
+			if got := journalCount(t, target, journalEventType, nil); got == 0 {
 				t.Fatalf("%s: expected journal history before cascade", kind)
 			}
 			if err := target.store.DeleteWorkflowInbox(target.workflow); err != nil {
 				t.Fatalf("%s: cascade delete: %v", kind, err)
 			}
-			for _, table := range []string{"message_instances", "message_travel_events", "message_lineage_edges"} {
-				if got := journalCount(t, target.sqlDB, target.dialect,
-					"SELECT COUNT(*) FROM "+table+" WHERE workflow_id = "+wf, target.workflow); got != 0 {
-					t.Fatalf("%s: cascade left %d rows in %s", kind, got, table)
+			for _, entityType := range []string{journalInstanceType, journalEventType, journalEdgeType} {
+				if got := journalCount(t, target, entityType, nil); got != 0 {
+					t.Fatalf("%s: cascade left %d entities in %s", kind, got, entityType)
 				}
 			}
 		})

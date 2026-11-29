@@ -37,7 +37,7 @@ func TestConcurrentClaimMultiRunner(t *testing.T) {
 			summary := log.summary()
 			violations := log.overlapViolations()
 			missing := log.missingCompleted(expectedIDs)
-			remaining, countErr := countInboxRows(target.sqlDB, target.dialect, target.workflow, "")
+			remaining, countErr := countInboxRows(target, "")
 			if countErr != nil {
 				t.Fatalf("count remaining rows: %v", countErr)
 			}
@@ -236,7 +236,7 @@ func runnerNodeKey(runnerID, nodeID string) string {
 // claims in three separate node inboxes for that same runner.
 func arrangeClaimMatrix(t *testing.T, target *testDatabase, runnerIDs, nodeIDs []string) (realClaims int, arrangedClaims int) {
 	t.Helper()
-	realRows, err := loadInboxRowStates(target.sqlDB, target.dialect, target.workflow, "claimed")
+	realRows, err := loadInboxRowStates(target, "claimed")
 	if err != nil {
 		t.Fatalf("load engine-generated claimed rows: %v", err)
 	}
@@ -249,7 +249,7 @@ func arrangeClaimMatrix(t *testing.T, target *testDatabase, runnerIDs, nodeIDs [
 	for _, row := range realRows {
 		covered[runnerNodeKey(row.ClaimedBy, row.NodeID)] = true
 	}
-	pendingRows, err := loadInboxRowStates(target.sqlDB, target.dialect, target.workflow, "pending")
+	pendingRows, err := loadInboxRowStates(target, "pending")
 	if err != nil {
 		t.Fatalf("load pending rows for claim matrix: %v", err)
 	}
@@ -307,7 +307,7 @@ func runFreezeAndResumeLeg(t *testing.T, kind string, run int) {
 	expectedIDs := seedInboxMessages(t, target, total, nodes, fmt.Sprintf("%s-freeze-run-%d", kind, run))
 	log := newProcessingLog()
 
-	beforeCrash, err := countInboxRows(target.sqlDB, target.dialect, target.workflow, "")
+	beforeCrash, err := countInboxRows(target, "")
 	if err != nil {
 		t.Fatalf("count rows before crash: %v", err)
 	}
@@ -339,11 +339,11 @@ func runFreezeAndResumeLeg(t *testing.T, kind string, run int) {
 	}
 	crashTime := time.Now()
 
-	afterCrash, err := countInboxRows(target.sqlDB, target.dialect, target.workflow, "")
+	afterCrash, err := countInboxRows(target, "")
 	if err != nil {
 		t.Fatalf("count rows after crash: %v", err)
 	}
-	claimedRows, err := loadInboxRowStates(target.sqlDB, target.dialect, target.workflow, "claimed")
+	claimedRows, err := loadInboxRowStates(target, "claimed")
 	if err != nil {
 		t.Fatalf("load claimed rows after crash: %v", err)
 	}
@@ -374,7 +374,7 @@ func runFreezeAndResumeLeg(t *testing.T, kind string, run int) {
 		engine, _ := bootFreezeEngine(t, target, runnerID, resumeController, false)
 		resumeEngines = append(resumeEngines, engine)
 	}
-	afterResume, err := waitForInboxRowCount(target.sqlDB, target.dialect, target.workflow, 0, 60*time.Second)
+	afterResume, err := waitForInboxRowCount(target, 0, 60*time.Second)
 	if err != nil {
 		t.Fatalf("resume drain failed: %v", err)
 	}

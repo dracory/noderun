@@ -70,15 +70,15 @@ func (n *writeSetProducerNode) Execute(_ context.Context, input nodestore.Messag
 	return nodestore.NewMessage().SetID(input.GetID()).SetPayload("recovered"), nil
 }
 
-// Expand makes the first execution write one valid downstream row and then
-// one unmarshalable row in the same slice. The valid row must disappear when
-// the second write fails and the slice transaction rolls back. Recovery emits
-// one valid row only.
+// Expand makes the first execution write two valid downstream rows in the
+// same slice. The store wrapper fails the second inbox entity create during
+// the transaction flush, so the first row must disappear when the slice
+// transaction rolls back. Recovery emits one valid row only.
 func (n *writeSetProducerNode) Expand(output nodestore.MessageInterface) []nodestore.MessageInterface {
 	if n.controller.producerExecutions.Load() == 1 {
 		return []nodestore.MessageInterface{
 			nodestore.NewMessage().SetPayload("valid-but-must-roll-back"),
-			nodestore.NewMessage().SetPayload(map[string]any{"bad": func() {}}),
+			nodestore.NewMessage().SetPayload("flush-failure-trigger"),
 		}
 	}
 	return []nodestore.MessageInterface{output}
@@ -246,17 +246,18 @@ func bootWriteSetEngine(t *testing.T, target *testDatabase, runnerID string, con
 	return engine
 }
 
-// TestWriteSetMidSliceFailureRecovery uses the real engine and a portable
-// payload-encoding failure after the first downstream insert. It proves the
-// slice rolls back as one unit, leaves no partial downstream row, and is
-// redelivered exactly once by the active runner's write-set retry. A later
-// restart finds no recoverable row and therefore does not duplicate it.
+// TestWriteSetMidSliceFailureRecovery uses the real engine and an injected
+// flush-time failure on the second downstream insert. It proves the slice
+// rolls back as one unit, leaves no partial downstream row, and is redelivered
+// exactly once by the active runner's write-set retry. A later restart finds
+// no recoverable row and therefore does not duplicate it.
 func TestWriteSetMidSliceFailureRecovery(t *testing.T) {
 	for _, kind := range databaseKinds {
 		kind := kind
 		t.Run(kind, func(t *testing.T) {
 			target := openTestDatabase(t, kind)
 			controller := newWriteSetController()
+			target.store = nodestore.NewEntityInboxStore(newFailNthInboxCreateStore(target.entityStore, 2, 1), target.sqlDB, target.dialect)
 			source := &noderunner.DurableInboxItem{
 				WorkflowID: target.workflow,
 				NodeID:     "producer",
@@ -281,7 +282,7 @@ func TestWriteSetMidSliceFailureRecovery(t *testing.T) {
 			// on the unmarshalable sibling. With the retry paused in user code
 			// (outside the transaction), the database must contain no partial
 			// downstream row — only the source row, now claimed by the retrier.
-			rows, err := loadInboxRowStates(target.sqlDB, target.dialect, target.workflow, "")
+			rows, err := loadInboxRowStates(target, "")
 			if err != nil {
 				t.Fatalf("load rows after rollback: %v", err)
 			}
@@ -290,8 +291,10 @@ func TestWriteSetMidSliceFailureRecovery(t *testing.T) {
 			}
 
 			close(controller.releaseSecond)
-			remaining, err := waitForInboxRowCount(target.sqlDB, target.dialect, target.workflow, 0, 20*time.Second)
+			remaining, err := waitForInboxRowCount(target, 0, 20*time.Second)
 			if err != nil {
+				rowsAfter, rowsErr := loadInboxRowStates(target, "")
+				t.Logf("retry failure state: rows=%+v rowsErr=%v producerAttempts=%d sinkDeliveries=%d", rowsAfter, rowsErr, controller.producerExecutions.Load(), controller.sinkExecutions.Load())
 				t.Fatalf("in-process write-set retry failed: %v", err)
 			}
 			if err := first.StopWorkflow(target.workflow); err != nil {
@@ -326,24 +329,28 @@ type claimState struct {
 	ClaimExpiresAt string
 }
 
-func readClaimState(db *sql.DB, dialect, workflowID string, sequence int64) (claimState, error) {
-	query := "SELECT status, claimed_by, claimed_at, claim_expires_at FROM node_inbox_messages WHERE workflow_id = " + placeholder(dialect, 1) + " AND sequence = " + placeholder(dialect, 2)
-	var state claimState
-	var claimedBy, claimedAt, expires sql.NullString
-	err := db.QueryRow(query, workflowID, sequence).Scan(&state.Status, &claimedBy, &claimedAt, &expires)
+func readClaimState(target *testDatabase, sequence int64) (claimState, error) {
+	rows, err := loadInboxRowStates(target, "")
 	if err != nil {
-		return state, err
+		return claimState{}, err
 	}
-	if claimedBy.Valid {
-		state.ClaimedBy = claimedBy.String
+	for _, row := range rows {
+		if row.Sequence != sequence {
+			continue
+		}
+		attrs, err := entityAttributesMap(target, row.ID)
+		if err != nil {
+			return claimState{}, err
+		}
+		status, claimedBy, claimedAt, expires := parseIntegrationInboxClaim(attrs["status"])
+		return claimState{
+			Status:         status,
+			ClaimedBy:      claimedBy,
+			ClaimedAt:      claimedAt,
+			ClaimExpiresAt: expires,
+		}, nil
 	}
-	if claimedAt.Valid {
-		state.ClaimedAt = claimedAt.String
-	}
-	if expires.Valid {
-		state.ClaimExpiresAt = expires.String
-	}
-	return state, nil
+	return claimState{}, sql.ErrNoRows
 }
 
 // TestWriteSetCrashBeforeAckRecovery injects a crash after the downstream
@@ -377,7 +384,7 @@ func TestWriteSetCrashBeforeAckRecovery(t *testing.T) {
 				}
 			})
 
-			rows, err := loadInboxRowStates(target.sqlDB, target.dialect, target.workflow, "")
+			rows, err := loadInboxRowStates(target, "")
 			if err != nil {
 				t.Fatalf("load rows at injected crash: %v", err)
 			}
@@ -393,7 +400,7 @@ func TestWriteSetCrashBeforeAckRecovery(t *testing.T) {
 			time.Sleep(2300 * time.Millisecond)
 
 			second := bootWriteSetCrashEngine(t, target.workflow, target.store, "writeset-crash-recovery-runner", controller)
-			remaining, err := waitForInboxRowCount(target.sqlDB, target.dialect, target.workflow, 0, 20*time.Second)
+			remaining, err := waitForInboxRowCount(target, 0, 20*time.Second)
 			if err != nil {
 				t.Fatalf("crash recovery drain failed: %v", err)
 			}
@@ -438,7 +445,7 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 			if err != nil || !claimed {
 				t.Fatalf("initial claim: claimed=%v err=%v", claimed, err)
 			}
-			before, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Sequence)
+			before, err := readClaimState(target, item.Sequence)
 			if err != nil {
 				t.Fatalf("read claim before write-set: %v", err)
 			}
@@ -454,34 +461,48 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 			if err != nil || !confirmed {
 				t.Fatalf("confirm claim in write-set: confirmed=%v err=%v", confirmed, err)
 			}
-			mid, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Sequence)
+			mid, err := readClaimState(target, item.Sequence)
 			if err == nil && mid != before {
 				// Reading outside the transaction must NOT observe the renewal.
 				t.Fatalf("uncommitted claim confirmation leaked outside transaction: before=%+v mid=%+v", before, mid)
 			}
-			if err := writeSet.SaveInboxItem(&noderunner.DurableInboxItem{
-				WorkflowID: target.workflow,
-				NodeID:     "downstream",
-				Payload:    nodestore.NewMessage().SetID("bad-downstream").SetPayload(map[string]any{"bad": func() {}}),
-				EnqueuedAt: time.Now().UTC(),
-			}); err == nil {
-				t.Fatal("unmarshalable downstream write unexpectedly succeeded")
+			// Buffer two valid rows with the same preassigned durable ID. Both
+			// buffer successfully; the duplicate key fails only during Commit,
+			// after the first downstream row has already been inserted inside
+			// the transaction. That is the flush-time rollback path under test.
+			for i := 0; i < 2; i++ {
+				if err := writeSet.SaveInboxItem(&noderunner.DurableInboxItem{
+					WorkflowID: target.workflow,
+					ID:         "duplicate-downstream-row",
+					NodeID:     fmt.Sprintf("downstream-%d", i),
+					Payload:    nodestore.NewMessage().SetID(fmt.Sprintf("duplicate-payload-%d", i)).SetPayload(i),
+					EnqueuedAt: time.Now().UTC(),
+				}); err != nil {
+					t.Fatalf("buffer duplicate downstream %d: %v", i, err)
+				}
 			}
-			if err := writeSet.Rollback(); err != nil {
-				t.Fatalf("rollback write-set: %v", err)
+			if err := writeSet.Commit(); err == nil {
+				t.Fatal("duplicate downstream write unexpectedly committed")
 			}
-			after, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Sequence)
+			after, err := readClaimState(target, item.Sequence)
 			if err != nil {
 				t.Fatalf("read claim after rollback: %v", err)
 			}
 			if after != before {
 				t.Fatalf("claim update was not rolled back: before=%+v after=%+v", before, after)
 			}
+			rows, err := loadInboxRowStates(target, "")
+			if err != nil {
+				t.Fatalf("load rows after rollback: %v", err)
+			}
+			if len(rows) != 1 || rows[0].ID != item.ID {
+				t.Fatalf("flush-time rollback left downstream rows behind: %+v", rows)
+			}
 
 			if err := target.store.ReleaseInboxClaim(target.workflow, item.ID, "runner-a"); err != nil {
 				t.Fatalf("release rollback compensation: %v", err)
 			}
-			released, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Sequence)
+			released, err := readClaimState(target, item.Sequence)
 			if err != nil {
 				t.Fatalf("read released claim: %v", err)
 			}
@@ -539,7 +560,7 @@ func TestWriteSetAtomicCommitShape(t *testing.T) {
 			if err := writeSet.Commit(); err != nil {
 				t.Fatalf("commit write-set: %v", err)
 			}
-			rows, err := loadInboxRowStates(target.sqlDB, target.dialect, target.workflow, "")
+			rows, err := loadInboxRowStates(target, "")
 			if err != nil {
 				t.Fatalf("load rows after commit: %v", err)
 			}
@@ -608,7 +629,7 @@ func TestWriteSetPipelinedNextClaim(t *testing.T) {
 				t.Fatalf("commit pipelined write-set: %v", err)
 			}
 
-			rows, err := loadInboxRowStates(target.sqlDB, target.dialect, target.workflow, "")
+			rows, err := loadInboxRowStates(target, "")
 			if err != nil {
 				t.Fatalf("load rows after pipelined commit: %v", err)
 			}

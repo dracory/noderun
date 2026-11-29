@@ -10,11 +10,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/dracory/entitystore"
 	noderunner "github.com/dracory/noderun"
 	"github.com/dracory/nodestore"
 	_ "github.com/go-sql-driver/mysql"
@@ -22,12 +26,72 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// failNthInboxCreateStore injects a flush-time failure after earlier inbox
+// entity writes inside a write-set transaction. It exists because payload
+// validation correctly happens before buffering now; tests can no longer use
+// an unmarshalable payload to prove that a partially flushed transaction
+// rolls back. Set failures negative to fail every transaction, or positive to
+// fail that many transactions before allowing retries to succeed.
+type failNthInboxCreateStore struct {
+	entitystore.StoreInterface
+	n                    int
+	failuresRemaining    int64
+	failEveryTransaction bool
+}
+
+func newFailNthInboxCreateStore(base entitystore.StoreInterface, n int, failures int) *failNthInboxCreateStore {
+	return &failNthInboxCreateStore{
+		StoreInterface:       base,
+		n:                    n,
+		failuresRemaining:    int64(failures),
+		failEveryTransaction: failures < 0,
+	}
+}
+
+func (s *failNthInboxCreateStore) Transaction(ctx context.Context, txFunc func(entitystore.StoreInterface) error) error {
+	return s.StoreInterface.Transaction(ctx, func(txStore entitystore.StoreInterface) error {
+		return txFunc(&failNthInboxCreateTx{StoreInterface: txStore, owner: s})
+	})
+}
+
+func (s *failNthInboxCreateStore) shouldFail() bool {
+	if s.failEveryTransaction {
+		return true
+	}
+	for {
+		remaining := atomic.LoadInt64(&s.failuresRemaining)
+		if remaining <= 0 {
+			return false
+		}
+		if atomic.CompareAndSwapInt64(&s.failuresRemaining, remaining, remaining-1) {
+			return true
+		}
+	}
+}
+
+type failNthInboxCreateTx struct {
+	entitystore.StoreInterface
+	owner        *failNthInboxCreateStore
+	inboxCreates int
+}
+
+func (s *failNthInboxCreateTx) EntityCreate(ctx context.Context, entity entitystore.EntityInterface) error {
+	if entity != nil && entity.GetType() == "noderun_inbox_item" {
+		s.inboxCreates++
+		if s.inboxCreates == s.owner.n && s.owner.shouldFail() {
+			return errors.New("injected flush-time inbox entity create failure")
+		}
+	}
+	return s.StoreInterface.EntityCreate(ctx, entity)
+}
+
 type testDatabase struct {
-	name     string
-	dialect  string
-	sqlDB    *sql.DB
-	store    *nodestore.EntityInboxStore
-	workflow string
+	name        string
+	dialect     string
+	sqlDB       *sql.DB
+	entityStore entitystore.StoreInterface
+	store       *nodestore.EntityInboxStore
+	workflow    string
 }
 
 func envOr(name, fallback string) string {
@@ -95,19 +159,26 @@ func openTestDatabase(t *testing.T, kind string) *testDatabase {
 
 	sqlDB, dialect := openRawTestDatabase(t, kind)
 
-	store, err := nodestore.NewEntityInboxStoreFromDB(sqlDB)
+	entityStore, err := entitystore.NewStore(entitystore.NewStoreOptions{
+		DB:                 sqlDB,
+		EntityTableName:    "node_entity",
+		AttributeTableName: "node_attribute",
+		AutomigrateEnabled: true,
+	})
 	if err != nil {
 		_ = sqlDB.Close()
-		t.Fatalf("create inbox store on %s: %v", kind, err)
+		t.Fatalf("create entity store on %s: %v", kind, err)
 	}
+	store := nodestore.NewEntityInboxStore(entityStore, sqlDB, dialect)
 
-	workflow := fmt.Sprintf("integration-%s-%d", kind, time.Now().UnixNano())
+	workflow := fmt.Sprintf("it%c%x", kind[0], time.Now().UnixNano())
 	target := &testDatabase{
-		name:     kind,
-		dialect:  dialect,
-		sqlDB:    sqlDB,
-		store:    store,
-		workflow: workflow,
+		name:        kind,
+		dialect:     dialect,
+		sqlDB:       sqlDB,
+		entityStore: entityStore,
+		store:       store,
+		workflow:    workflow,
 	}
 	t.Cleanup(func() {
 		_ = store.DeleteWorkflowInbox(workflow)
@@ -370,57 +441,100 @@ type inboxRowState struct {
 	MessageID string
 }
 
-// loadInboxRowStates reads the durable inbox rows for one workflow,
-// optionally filtered to one lifecycle status. The payload envelope is
-// decoded only for its message ID; no node execution state is inferred.
-func loadInboxRowStates(db *sql.DB, dialect, workflowID, status string) ([]inboxRowState, error) {
-	query := "SELECT id, sequence, node_id, status, claimed_by, payload FROM node_inbox_messages WHERE workflow_id = " + placeholder(dialect, 1)
-	args := []interface{}{workflowID}
-	if status != "" {
-		query += " AND status = " + placeholder(dialect, 2)
-		args = append(args, status)
-	}
-	query += " ORDER BY sequence"
-
-	sqlRows, err := db.Query(query, args...)
+// entityAttributesMap reads one entity's attributes through the entitystore
+// public API. Integration assertions use this instead of coupling themselves
+// to the EAV table layout.
+func entityAttributesMap(target *testDatabase, entityID string) (map[string]string, error) {
+	attrs, err := target.entityStore.EntityAttributeList(context.Background(), entityID)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = sqlRows.Close() }()
+	out := make(map[string]string, len(attrs))
+	for _, attr := range attrs {
+		out[attr.GetKey()] = attr.GetValue()
+	}
+	return out, nil
+}
 
+// parseIntegrationInboxClaim decodes the compact claim representation stored
+// in the status attribute ("claimed|runner|claimedAt|expires").
+func parseIntegrationInboxClaim(raw string) (status, runner, claimedAt, expires string) {
+	if !strings.HasPrefix(raw, "claimed|") {
+		if raw == "" {
+			return "pending", "", "", ""
+		}
+		return raw, "", "", ""
+	}
+	parts := strings.SplitN(strings.TrimPrefix(raw, "claimed|"), "|", 3)
+	if len(parts) != 3 {
+		return "claimed", "", "", ""
+	}
+	return "claimed", parts[0], parts[1], parts[2]
+}
+
+// loadInboxRowStates reads the durable inbox entities for one workflow,
+// optionally filtered to one normalized lifecycle status ("pending" or
+// "claimed"). The payload envelope is decoded only for its message ID; no
+// node execution state is inferred.
+func loadInboxRowStates(target *testDatabase, status string) ([]inboxRowState, error) {
+	entities, err := target.entityStore.EntityListByAttribute(context.Background(), "noderun_inbox_item", "workflow_id", target.workflow)
+	if err != nil {
+		return nil, err
+	}
 	rows := []inboxRowState{}
-	for sqlRows.Next() {
-		var row inboxRowState
-		var claimedBy sql.NullString
-		var payload string
-		if err := sqlRows.Scan(&row.ID, &row.Sequence, &row.NodeID, &row.Status, &claimedBy, &payload); err != nil {
+	for _, entity := range entities {
+		attrs, err := entityAttributesMap(target, entity.ID())
+		if err != nil {
 			return nil, err
 		}
-		if claimedBy.Valid {
-			row.ClaimedBy = claimedBy.String
+		if len(attrs) == 0 {
+			recheck, err := target.entityStore.EntityFindByID(context.Background(), entity.ID())
+			if err != nil {
+				return nil, err
+			}
+			if recheck == nil {
+				continue
+			}
+		}
+		sequence, err := strconv.ParseInt(attrs["seq_ms"], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("parse inbox sequence for %s: %w", entity.ID(), err)
+		}
+		normalized, claimedBy, _, _ := parseIntegrationInboxClaim(attrs["status"])
+		row := inboxRowState{
+			ID:        entity.ID(),
+			Sequence:  sequence,
+			NodeID:    attrs["node_id"],
+			Status:    normalized,
+			ClaimedBy: claimedBy,
 		}
 		var envelope struct {
 			ID string `json:"id"`
 		}
-		if err := json.Unmarshal([]byte(payload), &envelope); err == nil {
+		if err := json.Unmarshal([]byte(attrs["payload"]), &envelope); err == nil {
 			row.MessageID = envelope.ID
 		}
-		rows = append(rows, row)
+		if status == "" || row.Status == status {
+			rows = append(rows, row)
+		}
 	}
-	if err := sqlRows.Err(); err != nil {
-		return nil, err
-	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Sequence == rows[j].Sequence {
+			return rows[i].ID < rows[j].ID
+		}
+		return rows[i].Sequence < rows[j].Sequence
+	})
 	return rows, nil
 }
 
 // waitForInboxRowCount polls until the workflow's inbox row count
 // reaches want or the timeout expires. The last observed count is
 // returned so the caller can report a useful failure.
-func waitForInboxRowCount(db *sql.DB, dialect, workflowID string, want int, timeout time.Duration) (int, error) {
+func waitForInboxRowCount(target *testDatabase, want int, timeout time.Duration) (int, error) {
 	deadline := time.Now().Add(timeout)
 	last := -1
 	for time.Now().Before(deadline) {
-		count, err := countInboxRows(db, dialect, workflowID, "")
+		count, err := countInboxRows(target, "")
 		if err != nil {
 			return count, err
 		}
@@ -566,16 +680,10 @@ func placeholder(dialect string, index int) string {
 	return "?"
 }
 
-func countInboxRows(db *sql.DB, dialect, workflowID, status string) (int, error) {
-	query := "SELECT COUNT(*) FROM node_inbox_messages WHERE workflow_id = " + placeholder(dialect, 1)
-	args := []interface{}{workflowID}
-	if status != "" {
-		query += " AND status = " + placeholder(dialect, 2)
-		args = append(args, status)
-	}
-	var count int
-	if err := db.QueryRow(query, args...).Scan(&count); err != nil {
+func countInboxRows(target *testDatabase, status string) (int, error) {
+	rows, err := loadInboxRowStates(target, status)
+	if err != nil {
 		return 0, err
 	}
-	return count, nil
+	return len(rows), nil
 }

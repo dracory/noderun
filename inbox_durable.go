@@ -143,12 +143,17 @@ type sliceWriteSetController interface {
 
 // durableEntry pairs a queued item with its persisted row identity ("" =
 // transient, never written to the store) and its assigned ordering
-// sequence.
+// sequence. admittedInWriteSet marks rows inserted by the currently open
+// write-set; only those rows are safe to pipeline-claim inside that same
+// transaction. Entries retained after a failed/ambiguous commit may be
+// phantoms whose inserts rolled back, so they must use the normal dequeue
+// claim path instead of aborting the retry's ack transaction.
 type durableEntry struct {
-	item       InboxItem
-	id         string
-	sequence   int64
-	preclaimed bool
+	item               InboxItem
+	id                 string
+	sequence           int64
+	preclaimed         bool
+	admittedInWriteSet bool
 }
 
 // durableInboxBackend is a write-through InboxBackend: every queued
@@ -393,9 +398,12 @@ func (b *durableInboxBackend) CommitWriteSet(ackID string, ackSequence int64) er
 	// commits here, execution starts only after Commit returns. The consumed
 	// row is confirmed and acked first, and only a higher-sequence next
 	// row is pre-claimed, so concurrent slices touch claim rows in
-	// ascending sequence order
-	// instead of inviting cross-row lock-order deadlocks on InnoDB.
-	if len(b.entries) > 0 && b.entries[0].id != "" && b.entries[0].sequence > ackSequence && !b.entries[0].preclaimed && b.writeSetOwner != "" && b.writeSetTTL > 0 {
+	// ascending sequence order instead of inviting cross-row lock-order
+	// deadlocks on InnoDB. Only rows inserted by this write-set are eligible:
+	// entries retained across an ambiguous failure may be phantoms whose
+	// inserts rolled back, and pre-claiming one of those would roll back the
+	// retry's source-row ack every time.
+	if len(b.entries) > 0 && b.entries[0].id != "" && b.entries[0].sequence > ackSequence && !b.entries[0].preclaimed && b.entries[0].admittedInWriteSet && b.writeSetOwner != "" && b.writeSetTTL > 0 {
 		preclaimed, err := writeSet.ClaimInboxItem(b.workflowID, b.entries[0].id, b.writeSetOwner, b.writeSetTTL)
 		if err != nil {
 			rollbackErr := b.rollbackWriteSetLocked()
@@ -415,9 +423,13 @@ func (b *durableInboxBackend) CommitWriteSet(ackID string, ackSequence int64) er
 		// must be claimed normally before any user code may execute.
 		for i := range b.entries {
 			b.entries[i].preclaimed = false
+			b.entries[i].admittedInWriteSet = false
 		}
 		b.clearWriteSetLocked()
 		return err
+	}
+	for i := range b.entries {
+		b.entries[i].admittedInWriteSet = false
 	}
 	b.clearWriteSetLocked()
 	return nil
@@ -427,7 +439,7 @@ func (b *durableInboxBackend) CommitWriteSet(ackID string, ackSequence int64) er
 func (b *durableInboxBackend) Enqueue(item InboxItem) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	entry := durableEntry{item: item}
+	entry := durableEntry{item: item, admittedInWriteSet: b.writeSet != nil}
 	if b.durable[item.NodeID] && b.store != nil {
 		stored := &DurableInboxItem{
 			WorkflowID: b.workflowID,
