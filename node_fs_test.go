@@ -167,8 +167,8 @@ func (m *memFs) Close() error { return nil }
 var _ Fs = (*memFs)(nil)
 
 // TestDirQueueStoreOverRemoteFs proves the store's remote semantics:
-// items materialize as files through the Fs seam, body-seq is
-// authoritative, hold/release reloads edited payloads.
+// items materialize as files through the Fs seam, the body id and seq
+// are authoritative, hold/release reloads edited payloads.
 func TestDirQueueStoreOverRemoteFs(t *testing.T) {
 	mem := newMemFs()
 	store, err := NewDirQueueStoreFS(mem, "/remote/q", "n1")

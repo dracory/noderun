@@ -167,6 +167,10 @@ type WorkflowEngine struct {
 	// travelJournalSweepAt throttles the retention sweep to at most
 	// once per hour per engine (unix nanos).
 	travelJournalSweepAt atomic.Int64
+	// travelParked holds engine-tracked parked input instances per
+	// workflow → node, feeding join-input lineage across traversals.
+	travelParked   map[string]map[string][]string
+	travelParkedMu sync.Mutex
 	// MaxSteps is the engine-wide step quota: the maximum number of
 	// node executions a single message lineage may trigger before the
 	// traversal halts (runaway-loop guard). 0 falls back to
@@ -247,6 +251,7 @@ func NewWorkflowEngine() *WorkflowEngine {
 		deployLocks:   make(map[string]*sync.Mutex),
 		pendingWF:     make(map[string]string),
 		nodeFactories: make(map[string]nodebase.NodeRegistration),
+		travelParked:  make(map[string]map[string][]string),
 	}
 }
 
@@ -591,6 +596,11 @@ func (e *WorkflowEngine) StopWorkflow(workflowID string) error {
 	// we don't own it.
 	e.releaseLease(workflowID)
 	e.runMu.Unlock()
+	// Drop the workflow's parked journal inputs — a stop discards any
+	// incomplete join lineage.
+	e.travelParkedMu.Lock()
+	delete(e.travelParked, workflowID)
+	e.travelParkedMu.Unlock()
 	pauseMu.Unlock()
 
 	// Notify the run-lifecycle observer (e.g. the dashboard hub) so
@@ -1654,6 +1664,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 			}
 		}
 
+		var emitted []journalEmitted
 		fanoutFailed := false
 		if runErr == nil && quotaErr == nil && out != nil && !writeSetUnavailable {
 			// Routing nodes select a subset of their output ports; every
@@ -1678,13 +1689,59 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 					continue
 				}
 				for _, o := range outs {
-					if err := offer(edge.GetTarget(), nodebase.ClonePayload(o)); err != nil {
+					clone := nodebase.ClonePayload(o)
+					if err := offer(edge.GetTarget(), clone); err != nil {
 						fanoutFailed = true
 						break
+					}
+					if travel != nil && (lastOffer == nil || lastOffer.dropped == nil) {
+						emitted = append(emitted, journalEmitted{
+							ToNodeID:   edge.GetTarget(),
+							Port:       edgePort(edge),
+							InstanceID: clone.GetID(),
+							ParentID:   parentMsgID(clone),
+							Payload:    clone,
+						})
 					}
 				}
 				if fanoutFailed {
 					break
+				}
+			}
+		}
+
+		// Journal slice facts: the consumed instance, every admitted
+		// emission, parked join inputs and the outcome. Built before the
+		// commit so RecordJournalSlice lands inside the write-set.
+		var journalSlice *JournalSlice
+		if travel != nil && item.ID != "" {
+			inputID := ""
+			if in != nil {
+				inputID = in.GetID()
+			}
+			journalSlice = &JournalSlice{
+				WorkflowID:   workflowID,
+				NodeID:       node.GetID(),
+				RunnerID:     e.runnerID(),
+				InstanceID:   inputID,
+				InputClaimed: true,
+				Emitted:      emitted,
+			}
+			if runErr != nil {
+				journalSlice.Err = runErr.Error()
+			} else if quotaErr != nil {
+				journalSlice.Err = quotaErr.Error()
+			} else if fanoutFailed {
+				journalSlice.Err = "fan-out offer failed"
+			}
+			if len(emitted) > 0 {
+				journalSlice.Parked = travel.takeParked(node.GetID())
+			} else if runErr == nil && quotaErr == nil && !fanoutFailed {
+				// Zero output: the input is consumed — or parked for a
+				// later join when the node type aggregates inputs.
+				if journalAggregatingNodeTypes[node.GetType()] {
+					journalSlice.InputParked = true
+					travel.park(node.GetID(), node.GetType(), inputID)
 				}
 			}
 		}
@@ -1705,6 +1762,23 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				if releaseErr := writeSet.ReleaseWriteSetClaim(item.ID); releaseErr != nil {
 					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "warn", fmt.Sprintf("inbox claim release after rollback failed: %v", releaseErr))
 				}
+				e.journalReleased(travel, workflowID, in, node.GetID(), "fan-out failed")
+				requeueConsumed()
+			} else if jerr := e.recordJournalSlice(writeSet, journalSlice); jerr != nil {
+				// A journal write failure inside the write-set aborts the
+				// slice exactly like an inbox write failure: roll back,
+				// release the claim, requeue for retry.
+				if rollbackErr := writeSet.RollbackWriteSet(); rollbackErr != nil {
+					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", fmt.Sprintf("inbox write-set rollback failed: %v", rollbackErr))
+				}
+				inboxes.blocked = inboxes.blocked[:writeSetBlocked]
+				journalErr := fmt.Errorf("traveller journal slice failed: %w", jerr)
+				report.record(journalErr)
+				e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", journalErr.Error())
+				if releaseErr := writeSet.ReleaseWriteSetClaim(item.ID); releaseErr != nil {
+					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "warn", fmt.Sprintf("inbox claim release after journal failure failed: %v", releaseErr))
+				}
+				e.journalReleased(travel, workflowID, in, node.GetID(), "journal write failed")
 				requeueConsumed()
 			} else if err := writeSet.CommitWriteSet(item.ID, item.Seq); err != nil {
 				commitErr := fmt.Errorf("inbox write-set commit failed: %w", err)
@@ -1718,6 +1792,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				if releaseErr := writeSet.ReleaseWriteSetClaim(item.ID); releaseErr != nil {
 					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "warn", fmt.Sprintf("inbox claim release after commit failure failed: %v", releaseErr))
 				}
+				e.journalReleased(travel, workflowID, in, node.GetID(), "write-set commit failed")
 				requeueConsumed()
 			}
 		} else {
@@ -1728,6 +1803,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 						e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "warn", fmt.Sprintf("inbox claim release after begin failure failed: %v", releaseErr))
 					}
 				}
+				e.journalReleased(travel, workflowID, in, node.GetID(), "write-set begin failed")
 				requeueConsumed()
 			} else if fanoutFailed {
 				// Legacy non-transactional stores may already have committed some

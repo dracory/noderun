@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/dracory/neat/contracts/database/orm"
+	"github.com/dracory/nodebase"
 	"github.com/dracory/nodestore"
+	"uuid"
 )
 
 // This file implements the Phase-1 traveller journal: an observability
@@ -49,7 +51,7 @@ import (
 
 // Table names.
 const (
-	messageInstancesTable   = "message_instances"
+	messageInstancesTable    = "message_instances"
 	messageTravelEventsTable = "message_travel_events"
 	messageLineageEdgesTable = "message_lineage_edges"
 )
@@ -208,60 +210,61 @@ type JournalSlice struct {
 	InputClaimed bool   // the inbox row rode the claim lifecycle
 	Emitted      []journalEmitted
 	Parked       []string // parked input instance IDs consumed by this emit
+	InputParked  bool     // zero-output input parked by an aggregating node
 	Err          string   // non-empty marks the slice failed
 }
 
 // journalInstanceRow is the message_instances row shape.
 type journalInstanceRow struct {
-	ID            string `db:"id"`
-	Seq           int64  `db:"seq"`
-	WorkflowID    string `db:"workflow_id"`
-	RootID        string `db:"root_id"`
-	ParentID      string `db:"parent_instance_id"`
-	LocationNode  string `db:"location_node_id"`
-	State         string `db:"state"`
-	PayloadHash   string `db:"payload_hash"`
-	PayloadSize   int64  `db:"payload_size"`
-	Payload       string `db:"payload"`
-	ClaimOwner    string `db:"claim_owner"`
-	ClaimExpires  string `db:"claim_expires_at"`
-	CreatedAt     string `db:"created_at"`
-	UpdatedAt     string `db:"updated_at"`
+	ID           string `db:"id"`
+	Seq          int64  `db:"seq"`
+	WorkflowID   string `db:"workflow_id"`
+	RootID       string `db:"root_id"`
+	ParentID     string `db:"parent_instance_id"`
+	LocationNode string `db:"location_node_id"`
+	State        string `db:"state"`
+	PayloadHash  string `db:"payload_hash"`
+	PayloadSize  int64  `db:"payload_size"`
+	Payload      string `db:"payload"`
+	ClaimOwner   string `db:"claim_owner"`
+	ClaimExpires string `db:"claim_expires_at"`
+	CreatedAt    string `db:"created_at"`
+	UpdatedAt    string `db:"updated_at"`
 }
 
 func (journalInstanceRow) TableName() string { return messageInstancesTable }
 
 // journalEventRow is the message_travel_events row shape.
 type journalEventRow struct {
-	ID         string `db:"id"`
-	Seq        int64  `db:"seq"`
-	InstanceID string `db:"instance_id"`
-	RootID     string `db:"root_id"`
-	WorkflowID string `db:"workflow_id"`
-	EventType  string `db:"event_type"`
-	FromNode   string `db:"from_node_id"`
-	ToNode     string `db:"to_node_id"`
-	Port       string `db:"port"`
-	RunnerID   string `db:"runner_id"`
-	Reason     string `db:"reason"`
+	ID          string `db:"id"`
+	Seq         int64  `db:"seq"`
+	InstanceID  string `db:"instance_id"`
+	RootID      string `db:"root_id"`
+	WorkflowID  string `db:"workflow_id"`
+	EventType   string `db:"event_type"`
+	FromNode    string `db:"from_node_id"`
+	ToNode      string `db:"to_node_id"`
+	Port        string `db:"port"`
+	RunnerID    string `db:"runner_id"`
+	Reason      string `db:"reason"`
 	PayloadHash string `db:"payload_hash"`
 	PayloadSize int64  `db:"payload_size"`
-	Payload    string `db:"payload"`
-	CreatedAt  string `db:"created_at"`
+	Payload     string `db:"payload"`
+	CreatedAt   string `db:"created_at"`
 }
 
 func (journalEventRow) TableName() string { return messageTravelEventsTable }
 
 // journalEdgeRow is the message_lineage_edges row shape.
 type journalEdgeRow struct {
-	ID       string `db:"id"`
-	Seq      int64  `db:"seq"`
-	ParentID string `db:"parent_instance_id"`
-	ChildID  string `db:"child_instance_id"`
-	EdgeType string `db:"edge_type"`
-	Ordinal  int64  `db:"ordinal"`
+	ID         string `db:"id"`
+	Seq        int64  `db:"seq"`
+	ParentID   string `db:"parent_instance_id"`
+	ChildID    string `db:"child_instance_id"`
+	EdgeType   string `db:"edge_type"`
+	Ordinal    int64  `db:"ordinal"`
 	WorkflowID string `db:"workflow_id"`
-	CreatedAt string `db:"created_at"`
+	CreatedAt  string `db:"created_at"`
 }
 
 func (journalEdgeRow) TableName() string { return messageLineageEdgesTable }
@@ -378,8 +381,8 @@ func (w journalWriter) upsertInstance(inst *journalInstanceRow) error {
 	if res.RowsAffected > 0 {
 		return nil
 	}
-	// INSERTs carry an explicit id (the envelope UUIDv7) and omit seq so
-	// the database assigns the monotonic secondary.
+	// INSERTs carry the instance's explicit UUIDv7 id (its envelope ID)
+	// and omit seq so the database assigns the monotonic secondary.
 	if w.opts.PayloadTier == JournalPayloadHash {
 		inst.Payload = ""
 	}
@@ -414,14 +417,15 @@ func (w journalWriter) recordEvent(ev *journalEventRow) error {
 	if !w.opts.eventEnabled(ev.EventType) {
 		return nil
 	}
-	cols := "instance_id, root_id, workflow_id, event_type, from_node_id, to_node_id, port, runner_id, reason, payload_hash, payload_size, payload, created_at"
-	insert := "INSERT INTO " + messageTravelEventsTable + " (" + cols + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+	cols := "id, instance_id, root_id, workflow_id, event_type, from_node_id, to_node_id, port, runner_id, reason, payload_hash, payload_size, payload, created_at"
+	insert := "INSERT INTO " + messageTravelEventsTable + " (" + cols + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 	insert = neatSQLRebind(w.driver, insert)
 	payloadArg := any(nil)
 	if ev.Payload != "" {
 		payloadArg = ev.Payload
 	}
 	_, err := w.q.Exec(insert,
+		uuid.NewV7().String(),
 		ev.InstanceID, ev.RootID, ev.WorkflowID, ev.EventType, ev.FromNode, ev.ToNode,
 		ev.Port, ev.RunnerID, ev.Reason, ev.PayloadHash, ev.PayloadSize, payloadArg, ev.CreatedAt)
 	return err
@@ -433,9 +437,9 @@ func (w journalWriter) addEdge(parentID, childID, edgeType, workflowID, at strin
 		return nil
 	}
 	insert := "INSERT INTO " + messageLineageEdgesTable +
-		" (parent_instance_id, child_instance_id, edge_type, ordinal, workflow_id, created_at) VALUES (?,?,?,?,?,?)"
+		" (id, parent_instance_id, child_instance_id, edge_type, ordinal, workflow_id, created_at) VALUES (?,?,?,?,?,?,?)"
 	insert = neatSQLRebind(w.driver, insert)
-	_, err := w.q.Exec(insert, parentID, childID, edgeType, ordinal, workflowID, at)
+	_, err := w.q.Exec(insert, uuid.NewV7().String(), parentID, childID, edgeType, ordinal, workflowID, at)
 	return err
 }
 
@@ -478,15 +482,20 @@ func (w journalWriter) journalArrive(item *DurableInboxItem, at time.Time) error
 	if instanceID == "" {
 		return nil
 	}
+	// A recorded parent that has no instance row is a phantom reference
+	// (e.g. a caller-fabricated envelope ID) — the instance is a root.
 	parentID := parentMsgID(item.Payload)
-	rootID := parentID
-	if rootID != "" {
-		if resolved, err := w.instanceRoot(parentID); err == nil && resolved != "" {
-			rootID = resolved
+	rootID := instanceID
+	if parentID != "" {
+		resolved, err := w.instanceRoot(parentID)
+		if err != nil {
+			return err
 		}
-	}
-	if rootID == "" {
-		rootID = instanceID
+		if resolved != "" {
+			rootID = resolved
+		} else {
+			parentID = ""
+		}
 	}
 	parentHash, err := w.instanceHash(parentID)
 	if err != nil {
@@ -569,9 +578,9 @@ func (s *NeatInboxStore) JournalReleased(workflowID, instanceID, nodeID, runnerI
 	}
 	nowText := formatPortableSQLTime(time.Now().UTC())
 	insert := "INSERT INTO " + messageTravelEventsTable +
-		" (instance_id, root_id, workflow_id, event_type, to_node_id, runner_id, reason, created_at) VALUES (?,?,?,?,?,?,?,?)"
+		" (id, instance_id, root_id, workflow_id, event_type, to_node_id, runner_id, reason, created_at) VALUES (?,?,?,?,?,?,?,?,?)"
 	insert = neatSQLRebind(s.driver, insert)
-	_, err = s.db.Query().Exec(insert, instanceID, root, workflowID, eventReleased, nodeID, runnerID, reason, nowText)
+	_, err = s.db.Query().Exec(insert, uuid.NewV7().String(), instanceID, root, workflowID, eventReleased, nodeID, runnerID, reason, nowText)
 	if err != nil {
 		return err
 	}
@@ -600,13 +609,11 @@ func (w journalWriter) recordSlice(slice *JournalSlice) error {
 		}
 	}
 
-	// Lineage + depart events for every emitted child. Emissions sharing
-	// one parent in this slice are fan-out copies; a lone emission is a
-	// transform continuation.
-	perParent := map[string]int{}
-	for _, em := range slice.Emitted {
-		perParent[em.ParentID]++
-	}
+	// Lineage + depart events for every emitted child. The direct parent
+	// is the consumed input instance (the dispatch fact), so all children
+	// of one fan-out slice are copies and a lone emission is a transform
+	// continuation.
+	emittedCount := len(slice.Emitted)
 	for i, em := range slice.Emitted {
 		childID := em.InstanceID
 		if childID == "" {
@@ -615,18 +622,17 @@ func (w journalWriter) recordSlice(slice *JournalSlice) error {
 		parentID := em.ParentID
 		edgeType := ""
 		switch {
-		case parentID == "":
-			// No declared parent: synthesized output (e.g. a trigger
-			// that fabricates messages). The slice's consumed input is
-			// still causal ancestry when one exists.
-			if input != "" {
-				parentID = input
-				edgeType = edgeSynthesized
+		case input != "":
+			parentID = input
+			if emittedCount > 1 {
+				edgeType = edgeCopy
+			} else {
+				edgeType = edgeTransform
 			}
-		case perParent[em.ParentID] > 1:
-			edgeType = edgeCopy
-		default:
-			edgeType = edgeTransform
+		case parentID != "":
+			// No consumed input but the clone records causal ancestry —
+			// a synthesized message (e.g. a trigger-fabricated lineage).
+			edgeType = edgeSynthesized
 		}
 		if err := w.addEdge(parentID, childID, edgeType, slice.WorkflowID, nowText, int64(i)); err != nil {
 			return fmt.Errorf("journal lineage edge: %w", err)
@@ -667,6 +673,10 @@ func (w journalWriter) recordSlice(slice *JournalSlice) error {
 			eventType = eventFailed
 			state = instanceStateFailed
 			reason = slice.Err
+		} else if slice.InputParked {
+			// Aggregating node consumed the input into its window; the
+			// instance waits for the later join emit.
+			state = instanceStateParked
 		}
 		if err := w.recordEvent(&journalEventRow{
 			InstanceID: input, RootID: input, WorkflowID: slice.WorkflowID,
@@ -721,12 +731,15 @@ func (s *NeatInboxStore) deleteWorkflowJournal(workflowID string) error {
 }
 
 // journalRuntime is the per-traversal journal state: the resolved
-// options plus the engine-tracked parked inputs per node that feed
-// join-input lineage. Parked sets are bounded so a filter-heavy node
-// cannot grow them without limit.
+// options plus access to the engine-tracked parked inputs per node that
+// feed join-input lineage. Parked sets live on the engine (not the
+// traversal) because a join consumes inputs across many traversals; they
+// are bounded so a long-running aggregating node cannot grow without
+// limit, and dropped on workflow stop.
 type journalRuntime struct {
-	opts   JournalOptions
-	parked map[string][]string
+	engine     *WorkflowEngine
+	workflowID string
+	opts       JournalOptions
 }
 
 const journalMaxParked = 256
@@ -736,11 +749,18 @@ func (j *journalRuntime) park(nodeID, nodeType, instanceID string) {
 	if j == nil || instanceID == "" || !journalAggregatingNodeTypes[nodeType] {
 		return
 	}
-	list := j.parked[nodeID]
+	j.engine.travelParkedMu.Lock()
+	defer j.engine.travelParkedMu.Unlock()
+	byNode := j.engine.travelParked[j.workflowID]
+	if byNode == nil {
+		byNode = map[string][]string{}
+		j.engine.travelParked[j.workflowID] = byNode
+	}
+	list := byNode[nodeID]
 	if len(list) >= journalMaxParked {
 		list = list[1:]
 	}
-	j.parked[nodeID] = append(list, instanceID)
+	byNode[nodeID] = append(list, instanceID)
 }
 
 // takeParked drains the parked set for nodeID on its first emit.
@@ -748,8 +768,14 @@ func (j *journalRuntime) takeParked(nodeID string) []string {
 	if j == nil {
 		return nil
 	}
-	list := j.parked[nodeID]
-	delete(j.parked, nodeID)
+	j.engine.travelParkedMu.Lock()
+	defer j.engine.travelParkedMu.Unlock()
+	byNode := j.engine.travelParked[j.workflowID]
+	if byNode == nil {
+		return nil
+	}
+	list := byNode[nodeID]
+	delete(byNode, nodeID)
 	return list
 }
 
@@ -758,4 +784,96 @@ func (j *journalRuntime) takeParked(nodeID string) []string {
 // happen outside any transaction must never break delivery.
 func logJournalError(context, err string) {
 	log.Printf("warning: traveller journal %s failed: %s", context, err)
+}
+
+// journalOptionsFor resolves the effective journal options for a
+// workflow: engine TravelJournal fields overridden by the workflow view
+// keys "journalEnabled", "journalEventTier", "journalPayloadTier" and
+// "journalRetentionSeconds".
+func (e *WorkflowEngine) journalOptionsFor(workflow nodestore.WorkflowInterface) JournalOptions {
+	opts := e.TravelJournal.normalized()
+	if workflow == nil || workflow.GetView() == nil {
+		return opts
+	}
+	view := workflow.GetView()
+	if raw, ok := view["journalEnabled"]; ok {
+		if b, ok := raw.(bool); ok {
+			opts.Enabled = b
+		} else if f, err := nodebase.ToFloat(raw); err == nil {
+			opts.Enabled = f != 0
+		}
+	}
+	if s, ok := view["journalEventTier"].(string); ok && s != "" {
+		opts.EventTier = s
+	}
+	if s, ok := view["journalPayloadTier"].(string); ok && s != "" {
+		opts.PayloadTier = s
+	}
+	if raw, ok := view["journalRetentionSeconds"]; ok {
+		if f, err := nodebase.ToFloat(raw); err == nil && f > 0 {
+			opts.Retention = time.Duration(f) * time.Second
+		}
+	}
+	return opts.normalized()
+}
+
+// newJournalRuntime installs the resolved options on the store and
+// returns the per-traversal journal state (parked-input tracking for
+// join lineage). Nil means no journal writes this traversal — either
+// disabled by configuration or the store cannot journal.
+func (e *WorkflowEngine) newJournalRuntime(workflow nodestore.WorkflowInterface) *journalRuntime {
+	configurator, ok := e.DurableInboxStore.(interface {
+		SetJournalOptions(JournalOptions)
+	})
+	if !ok {
+		return nil
+	}
+	opts := e.journalOptionsFor(workflow)
+	// Always push the resolved options: a store shared between engines
+	// must not keep journaling for a workflow that turned it off.
+	configurator.SetJournalOptions(opts)
+	if !opts.Enabled {
+		return nil
+	}
+	// Bounded retention sweep, at most once per hour per engine.
+	if sweeper, ok := e.DurableInboxStore.(interface {
+		SweepJournal(context.Context) error
+	}); ok {
+		last := e.travelJournalSweepAt.Load()
+		now := time.Now()
+		if last == 0 || now.UnixNano()-last > int64(time.Hour) {
+			if e.travelJournalSweepAt.CompareAndSwap(last, now.UnixNano()) {
+				if err := sweeper.SweepJournal(context.Background()); err != nil {
+					logJournalError("retention sweep", err.Error())
+				}
+			}
+		}
+	}
+	return &journalRuntime{engine: e, workflowID: workflow.GetID(), opts: opts}
+}
+
+// recordJournalSlice hands the assembled slice facts to the write-set.
+func (e *WorkflowEngine) recordJournalSlice(writeSet sliceWriteSetController, slice *JournalSlice) error {
+	if writeSet == nil || slice == nil {
+		return nil
+	}
+	return writeSet.RecordJournalSlice(slice)
+}
+
+// journalReleased appends an autocommit released event after the slice
+// claim was reopened. Failures are logged, never fatal — no transaction
+// is open at this point by definition.
+func (e *WorkflowEngine) journalReleased(travel *journalRuntime, workflowID string, in nodestore.MessageInterface, nodeID, reason string) {
+	if travel == nil || in == nil || in.GetID() == "" {
+		return
+	}
+	releaser, ok := e.DurableInboxStore.(interface {
+		JournalReleased(workflowID, instanceID, nodeID, runnerID, reason string) error
+	})
+	if !ok {
+		return
+	}
+	if err := releaser.JournalReleased(workflowID, in.GetID(), nodeID, e.runnerID(), reason); err != nil {
+		logJournalError("released event", err.Error())
+	}
 }

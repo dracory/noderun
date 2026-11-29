@@ -79,12 +79,16 @@ func TestQueueDirBackendMaterializes(t *testing.T) {
 		if err := json.Unmarshal(raw, &body); err != nil {
 			t.Fatalf("item file %q is not valid JSON: %v", name, err)
 		}
-		// seq is authoritative in the body.
+		// seq and the UUIDv7 row id are authoritative in the body.
 		seq, ok := body["seq"].(float64)
 		if !ok || seq < 1 {
 			t.Fatalf("item file %q missing body seq: %v", name, body)
 		}
 		seen[int64(seq)] = true
+		id, ok := body["id"].(string)
+		if !ok || len(id) != 36 {
+			t.Fatalf("item file %q missing UUIDv7 body id: %v", name, body)
+		}
 		if body["nodeId"] != "f" {
 			t.Fatalf("item file %q has wrong nodeId: %v", name, body["nodeId"])
 		}
@@ -326,7 +330,7 @@ func TestQueueDirCorruptAndTmpSkipped(t *testing.T) {
 		t.Fatal("corrupt file must stay on disk")
 	}
 
-	// Deleting the real item is by body seq, not filename: renaming the
+	// Deleting the real item is by body id, not filename: renaming the
 	// file must not confuse the store.
 	files := dirItemFiles(t, dir)
 	if len(files) != 2 { // good item + corrupt file
@@ -342,14 +346,14 @@ func TestQueueDirCorruptAndTmpSkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.DeleteInboxItem("wf", good.ID); err != nil {
-		t.Fatalf("delete by body seq failed: %v", err)
+		t.Fatalf("delete by body id failed: %v", err)
 	}
 	items, err = store.LoadInbox("wf")
 	if err != nil {
 		t.Fatalf("load failed: %v", err)
 	}
 	if len(items) != 0 {
-		t.Fatalf("renamed file must still resolve by body seq, got %v", items)
+		t.Fatalf("renamed file must still resolve by body id, got %v", items)
 	}
 }
 
@@ -413,8 +417,8 @@ func TestQueueDirSharedDirStoreIsolation(t *testing.T) {
 		t.Fatalf("B must see only its own item, got %v", itemsB)
 	}
 
-	// The seqs collide, so B's re-read of "seq 1" must resolve to B's
-	// own file — never to A's file with the same seq.
+	// The seqs collide, so B's re-read by its UUIDv7 id must resolve to
+	// B's own file — never to A's file with the same seq.
 	gotB, err := qb.LoadInboxItem("wf", itemB.ID)
 	if err != nil || fmt.Sprint(gotB.Payload.GetPayload()) != "for-b" {
 		t.Fatalf("B must re-read its own file, got %v err %v", gotB, err)
