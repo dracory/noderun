@@ -167,7 +167,8 @@ func (m *memFs) Close() error { return nil }
 var _ Fs = (*memFs)(nil)
 
 // TestDirQueueStoreOverRemoteFs proves the store's remote semantics:
-// items materialize as files through the Fs seam, the body id and seq
+// items materialize as files through the Fs seam, the body id and
+// sequence
 // are authoritative, hold/release reloads edited payloads.
 func TestDirQueueStoreOverRemoteFs(t *testing.T) {
 	mem := newMemFs()
@@ -184,8 +185,8 @@ func TestDirQueueStoreOverRemoteFs(t *testing.T) {
 	if err := store.SaveInboxItem(item); err != nil {
 		t.Fatalf("SaveInboxItem: %v", err)
 	}
-	if item.Seq != 1 {
-		t.Fatalf("seq = %d, want 1", item.Seq)
+	if item.Sequence != 1 {
+		t.Fatalf("sequence = %d, want 1", item.Sequence)
 	}
 
 	// The item materialized as ONE file on the "remote" dir, no .tmp.

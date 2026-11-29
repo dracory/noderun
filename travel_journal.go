@@ -28,8 +28,8 @@ import (
 //     1:1 transforms, join inputs, synthesized roots)
 //
 // Identity follows the house pattern: a UUIDv7 string `id` primary key
-// plus a database-assigned, unique, monotonically increasing `seq`
-// secondary column for ordering. Instance ids reuse the envelope ID the
+// plus a database-assigned, unique, monotonically increasing
+// `sequence` secondary column for ordering. Instance ids reuse the envelope ID the
 // payload already carries (also UUIDv7), so a travelling instance keeps
 // one identity across every hop.
 //
@@ -217,7 +217,7 @@ type JournalSlice struct {
 // journalInstanceRow is the message_instances row shape.
 type journalInstanceRow struct {
 	ID           string `db:"id"`
-	Seq          int64  `db:"seq"`
+	Sequence     int64  `db:"sequence"`
 	WorkflowID   string `db:"workflow_id"`
 	RootID       string `db:"root_id"`
 	ParentID     string `db:"parent_instance_id"`
@@ -237,7 +237,7 @@ func (journalInstanceRow) TableName() string { return messageInstancesTable }
 // journalEventRow is the message_travel_events row shape.
 type journalEventRow struct {
 	ID          string `db:"id"`
-	Seq         int64  `db:"seq"`
+	Sequence    int64  `db:"sequence"`
 	InstanceID  string `db:"instance_id"`
 	RootID      string `db:"root_id"`
 	WorkflowID  string `db:"workflow_id"`
@@ -258,7 +258,7 @@ func (journalEventRow) TableName() string { return messageTravelEventsTable }
 // journalEdgeRow is the message_lineage_edges row shape.
 type journalEdgeRow struct {
 	ID         string `db:"id"`
-	Seq        int64  `db:"seq"`
+	Sequence   int64  `db:"sequence"`
 	ParentID   string `db:"parent_instance_id"`
 	ChildID    string `db:"child_instance_id"`
 	EdgeType   string `db:"edge_type"`
@@ -382,7 +382,8 @@ func (w journalWriter) upsertInstance(inst *journalInstanceRow) error {
 		return nil
 	}
 	// INSERTs carry the instance's explicit UUIDv7 id (its envelope ID)
-	// and omit seq so the database assigns the monotonic secondary.
+	// and omit sequence so the database assigns the monotonic
+	// secondary.
 	if w.opts.PayloadTier == JournalPayloadHash {
 		inst.Payload = ""
 	}

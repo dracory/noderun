@@ -43,7 +43,7 @@ func dirItemFiles(t *testing.T, dir string) []string {
 }
 
 // TestQueueDirBackendMaterializes covers the core acceptance item: a
-// dir-backed held queue writes one {seq}-{msgid}.json file per item.
+// dir-backed held queue writes one {sequence}-{msgid}.json file per item.
 func TestQueueDirBackendMaterializes(t *testing.T) {
 	dir := t.TempDir()
 	workflow := queueTestFlow("wf-qdir", queueDirData(dir, map[string]interface{}{"hold": true}))
@@ -69,7 +69,7 @@ func TestQueueDirBackendMaterializes(t *testing.T) {
 	seen := map[int64]bool{}
 	for _, name := range files {
 		if !nameRe.MatchString(name) {
-			t.Fatalf("item file %q does not match {seq}-{msgid}.json", name)
+			t.Fatalf("item file %q does not match {sequence}-{msgid}.json", name)
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
@@ -79,12 +79,13 @@ func TestQueueDirBackendMaterializes(t *testing.T) {
 		if err := json.Unmarshal(raw, &body); err != nil {
 			t.Fatalf("item file %q is not valid JSON: %v", name, err)
 		}
-		// seq and the UUIDv7 row id are authoritative in the body.
-		seq, ok := body["seq"].(float64)
-		if !ok || seq < 1 {
-			t.Fatalf("item file %q missing body seq: %v", name, body)
+		// sequence and the UUIDv7 row id are authoritative in the
+		// body.
+		sequence, ok := body["sequence"].(float64)
+		if !ok || sequence < 1 {
+			t.Fatalf("item file %q missing body sequence: %v", name, body)
 		}
-		seen[int64(seq)] = true
+		seen[int64(sequence)] = true
 		id, ok := body["id"].(string)
 		if !ok || len(id) != 36 {
 			t.Fatalf("item file %q missing UUIDv7 body id: %v", name, body)
@@ -101,7 +102,7 @@ func TestQueueDirBackendMaterializes(t *testing.T) {
 		}
 	}
 	if len(seen) != 2 {
-		t.Fatalf("expected 2 distinct seqs, got %v", seen)
+		t.Fatalf("expected 2 distinct sequences, got %v", seen)
 	}
 }
 
@@ -311,7 +312,7 @@ func TestQueueDirCorruptAndTmpSkipped(t *testing.T) {
 	}
 
 	// Simulate a crashed write (tmp fragment) and a corrupt item file.
-	if err := os.WriteFile(filepath.Join(dir, "99-bad.json.tmp"), []byte(`{"seq":99,"payl`), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "99-bad.json.tmp"), []byte(`{"sequence":99,"payl`), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "50-corrupt.json"), []byte(`{not json`), 0644); err != nil {
@@ -378,7 +379,8 @@ func TestQueueDirUnknownBackend(t *testing.T) {
 
 // TestQueueDirSharedDirStoreIsolation covers the shared-dir hazard at
 // store level: two scoped stores on one directory assign colliding
-// seqs, yet neither can load, re-read or delete the other's files
+// sequences, yet neither can load, re-read or delete the other's
+// files
 // (task queue_dir_shared).
 func TestQueueDirSharedDirStoreIsolation(t *testing.T) {
 	dir := t.TempDir()
@@ -400,9 +402,9 @@ func TestQueueDirSharedDirStoreIsolation(t *testing.T) {
 	if err := qb.SaveInboxItem(itemB); err != nil {
 		t.Fatalf("save B failed: %v", err)
 	}
-	// Seqs collide — each store only counts its own files.
-	if itemA.Seq != itemB.Seq {
-		t.Fatalf("expected colliding seqs (each store scans only its own files), got %d and %d", itemA.Seq, itemB.Seq)
+	// Sequences collide — each store only counts its own files.
+	if itemA.Sequence != itemB.Sequence {
+		t.Fatalf("expected colliding sequences (each store scans only its own files), got %d and %d", itemA.Sequence, itemB.Sequence)
 	}
 	if len(dirItemFiles(t, dir)) != 2 {
 		t.Fatalf("expected 2 item files, got %v", dirItemFiles(t, dir))
@@ -417,8 +419,9 @@ func TestQueueDirSharedDirStoreIsolation(t *testing.T) {
 		t.Fatalf("B must see only its own item, got %v", itemsB)
 	}
 
-	// The seqs collide, so B's re-read by its UUIDv7 id must resolve to
-	// B's own file — never to A's file with the same seq.
+	// The sequences collide, so B's re-read by its UUIDv7 id must
+	// resolve to B's own file — never to A's file with the same
+	// sequence.
 	gotB, err := qb.LoadInboxItem("wf", itemB.ID)
 	if err != nil || fmt.Sprint(gotB.Payload.GetPayload()) != "for-b" {
 		t.Fatalf("B must re-read its own file, got %v err %v", gotB, err)
@@ -427,7 +430,8 @@ func TestQueueDirSharedDirStoreIsolation(t *testing.T) {
 		t.Fatalf("reloaded item must belong to qb, got %v", gotB)
 	}
 
-	// A deleting by the colliding seq removes only its own file.
+	// A deleting by the colliding sequence removes only its own
+	// file.
 	if err := qa.DeleteInboxItem("wf", itemA.ID); err != nil {
 		t.Fatalf("delete A failed: %v", err)
 	}
@@ -490,7 +494,8 @@ func TestQueueDirSharedDirTwoQueues(t *testing.T) {
 	}
 
 	// Releasing q1 must not touch q2's file — before the fix both
-	// items shared seq 1 and q1's ack could delete q2's file.
+	// items shared sequence 1 and q1's ack could delete q2's
+	// file.
 	if err := q1.RequeueItem(q1.Items()[0].Seq); err != nil {
 		t.Fatalf("release q1 failed: %v", err)
 	}

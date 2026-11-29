@@ -36,11 +36,12 @@ import (
 //
 // Identity and ordering: every row has a string primary key `id` — a
 // UUIDv7 generated client-side by neat's Create before the INSERT — plus
-// `seq`, a database-assigned monotonically increasing secondary column.
-// The row id addresses every claim, ack and release; seq exists only for
-// FIFO ordering so concurrent emit calls cannot reorder rows: loads order
-// by seq and the drain is per-node FIFO. The per-dialect seq mechanism is
-// described at the schema definition in migrate().
+// `sequence`, a database-assigned monotonically increasing secondary
+// column. The row id addresses every claim, ack and release; sequence
+// exists only for FIFO ordering so concurrent emit calls cannot reorder
+// rows: loads order by sequence and the drain is per-node FIFO. The
+// per-dialect sequence mechanism is described at the schema definition
+// in migrate().
 //
 // Portability: claim expiry is stored as fixed-width UTC text and expiry
 // decisions are made in Go against the database clock probed through the
@@ -62,11 +63,11 @@ const (
 )
 
 // neatInboxRow is the database row for node_inbox_messages. ID is the
-// UUIDv7 primary key assigned by neat's Create; the database-assigned seq
-// defines dequeue order per workflow.
+// UUIDv7 primary key assigned by neat's Create; the database-assigned
+// sequence defines dequeue order per workflow.
 type neatInboxRow struct {
 	ID             string    `db:"id"`
-	Seq            int64     `db:"seq"`
+	Sequence       int64     `db:"sequence"`
 	WorkflowID     string    `db:"workflow_id"`
 	NodeID         string    `db:"node_id"`
 	Payload        string    `db:"payload"`
@@ -218,8 +219,9 @@ func NewNeatInboxStore(sqlDB *sql.DB) (*NeatInboxStore, error) {
 }
 
 // migrate creates node_inbox_messages on first use, upgrades tables
-// created in the released seq-primary-key shape to the id/seq shape, and
-// adds the claim columns to tables created before they existed.
+// created in the released seq-primary-key shape to the id/sequence
+// shape, renames the legacy `seq` ordering column to `sequence`, and adds
+// the claim columns to tables created before they existed.
 func (s *NeatInboxStore) migrate() error {
 	schema := s.db.Schema()
 	if !schema.HasTable(inboxMessagesTable) {
@@ -229,9 +231,21 @@ func (s *NeatInboxStore) migrate() error {
 	} else if !schema.HasColumn(inboxMessagesTable, "id") {
 		// Released shape: `seq` was the auto-increment primary key and no
 		// id column existed. The migration preserves every row and its
-		// seq, then assigns each row a UUIDv7 id (see inbox_migration.go).
+		// ordering value, then assigns each row a UUIDv7 id (see
+		// inbox_migration.go). The seq->sequence rename below finishes
+		// the naming amendment.
 		if err := s.migrateSeqPrimaryKeyShape(); err != nil {
 			return err
+		}
+	}
+	// GOD naming amendment (2026-11-29): the ordering column is
+	// `sequence`. Tables produced by the released seq-primary-key
+	// migration above — and intermediate id/seq builds — still carry
+	// `seq`; rename it through neat's schema builder, which compiles
+	// ALTER TABLE ... RENAME COLUMN on all three dialects.
+	if schema.HasColumn(inboxMessagesTable, "seq") {
+		if err := schema.RenameColumn(inboxMessagesTable, "seq", "sequence"); err != nil {
+			return fmt.Errorf("inbox migrate rename seq to sequence: %w", err)
 		}
 	}
 	// Upgrade path: tables created by an earlier build without the
@@ -379,7 +393,7 @@ func (s *NeatInboxStore) loadInbox(workflowID, runnerID string) ([]DurableInboxI
 	var rows []neatInboxRow
 	q := s.db.Query().Model(&neatInboxRow{}).
 		Where("workflow_id = ? AND "+inboxClaimPrefilter, workflowID, formatPortableSQLProbeTime(now), runnerID).
-		OrderBy("seq")
+		OrderBy("sequence")
 	if err := q.Find(&rows); err != nil {
 		return nil, fmt.Errorf("failed to load inbox: %w", err)
 	}
@@ -400,7 +414,7 @@ func (s *NeatInboxStore) loadInbox(workflowID, runnerID string) ([]DurableInboxI
 			ID:         row.ID,
 			WorkflowID: row.WorkflowID,
 			NodeID:     row.NodeID,
-			Seq:        row.Seq,
+			Sequence:   row.Sequence,
 			Payload:    payload,
 			EnqueuedAt: row.EnqueuedAt,
 		})
@@ -409,7 +423,7 @@ func (s *NeatInboxStore) loadInbox(workflowID, runnerID string) ([]DurableInboxI
 }
 
 // LoadInbox implements DurableInboxStore: surviving pending rows and
-// expired claims for the workflow in seq order. A live claim held by
+// expired claims for the workflow in sequence order. A live claim held by
 // another runner is excluded — that runner owns the row.
 func (s *NeatInboxStore) LoadInbox(workflowID string) ([]DurableInboxItem, error) {
 	return s.loadInbox(workflowID, "")
@@ -424,8 +438,8 @@ func (s *NeatInboxStore) LoadInboxFor(workflowID, runnerID string) ([]DurableInb
 }
 
 // newInboxRow builds the insertable row for one durable item: id stays
-// empty so neat's Create pre-generates the UUIDv7, and seq stays zero so
-// the database assigns the monotonic ordering value.
+// empty so neat's Create pre-generates the UUIDv7, and sequence stays
+// zero so the database assigns the monotonic ordering value.
 func newInboxRow(item *DurableInboxItem, payload string, enqueuedAt time.Time) *neatInboxRow {
 	return &neatInboxRow{
 		WorkflowID: item.WorkflowID,
@@ -438,7 +452,7 @@ func newInboxRow(item *DurableInboxItem, payload string, enqueuedAt time.Time) *
 
 // SaveInboxItem implements DurableInboxStore: serializes the envelope
 // and inserts a 'pending' row through neat's Create, which pre-generates
-// the UUIDv7 row id. seq is omitted from the INSERT so the database
+// the UUIDv7 row id. sequence is omitted from the INSERT so the database
 // assigns the ordering value, then read back by id.
 func (s *NeatInboxStore) SaveInboxItem(item *DurableInboxItem) error {
 	locked := s.lockSQLiteWrite()
@@ -452,15 +466,15 @@ func (s *NeatInboxStore) SaveInboxItem(item *DurableInboxItem) error {
 		enqueuedAt = time.Now()
 	}
 	row := newInboxRow(item, raw, enqueuedAt)
-	if err := s.db.Query().Model(&neatInboxRow{}).Omit("seq").Create(row); err != nil {
+	if err := s.db.Query().Model(&neatInboxRow{}).Omit("sequence").Create(row); err != nil {
 		return fmt.Errorf("failed to persist inbox message: %w", err)
 	}
 	item.ID = row.ID
-	seq, err := s.inboxSeqByID(s.db.Query(), row.ID)
+	sequence, err := s.inboxSequenceByID(s.db.Query(), row.ID)
 	if err != nil {
-		return fmt.Errorf("failed to read assigned inbox seq: %w", err)
+		return fmt.Errorf("failed to read assigned inbox sequence: %w", err)
 	}
-	item.Seq = seq
+	item.Sequence = sequence
 	// Journal the hop arrival on the same autocommit handle. A journal
 	// failure is reported but does not fail the hop itself.
 	if w := s.journalWriterFor(s.db.Query()); w != nil {
@@ -471,20 +485,20 @@ func (s *NeatInboxStore) SaveInboxItem(item *DurableInboxItem) error {
 	return nil
 }
 
-// inboxSeqByID reads the database-assigned seq of the row neat just
-// created, inside whichever query handle the caller holds (the pool or a
-// write-set transaction).
-func (s *NeatInboxStore) inboxSeqByID(q orm.Query, id string) (int64, error) {
+// inboxSequenceByID reads the database-assigned sequence of the row
+// neat just created, inside whichever query handle the caller holds
+// (the pool or a write-set transaction).
+func (s *NeatInboxStore) inboxSequenceByID(q orm.Query, id string) (int64, error) {
 	var scanned any
-	err := q.Raw("SELECT seq FROM "+inboxMessagesTable+" WHERE id = "+neatSQLPlaceholder(s.driver, 1), id).Scan(&scanned)
+	err := q.Raw("SELECT sequence FROM "+inboxMessagesTable+" WHERE id = "+neatSQLPlaceholder(s.driver, 1), id).Scan(&scanned)
 	if err != nil {
 		return 0, err
 	}
 	row, ok := scanned.(map[string]any)
 	if !ok {
-		return 0, fmt.Errorf("unexpected seq scan shape %T", scanned)
+		return 0, fmt.Errorf("unexpected sequence scan shape %T", scanned)
 	}
-	switch v := row["seq"].(type) {
+	switch v := row["sequence"].(type) {
 	case int64:
 		return v, nil
 	case int:
@@ -492,7 +506,7 @@ func (s *NeatInboxStore) inboxSeqByID(q orm.Query, id string) (int64, error) {
 	case float64:
 		return int64(v), nil
 	default:
-		return 0, fmt.Errorf("unexpected seq value type %T", row["seq"])
+		return 0, fmt.Errorf("unexpected sequence value type %T", row["sequence"])
 	}
 }
 

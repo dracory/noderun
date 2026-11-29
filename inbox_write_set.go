@@ -93,7 +93,7 @@ func (w *neatInboxWriteSet) ensureOpen() error {
 
 // SaveInboxItem is the transaction-scoped form of NeatInboxStore.SaveInboxItem:
 // neat's Create pre-generates the UUIDv7 id inside the transaction, and the
-// database-assigned seq is read back on the same handle.
+// database-assigned sequence is read back on the same handle.
 func (w *neatInboxWriteSet) SaveInboxItem(item *DurableInboxItem) error {
 	if err := w.ensureOpen(); err != nil {
 		return err
@@ -107,15 +107,15 @@ func (w *neatInboxWriteSet) SaveInboxItem(item *DurableInboxItem) error {
 		enqueuedAt = time.Now()
 	}
 	row := newInboxRow(item, raw, enqueuedAt)
-	if err := w.tx.Model(&neatInboxRow{}).Omit("seq").Create(row); err != nil {
+	if err := w.tx.Model(&neatInboxRow{}).Omit("sequence").Create(row); err != nil {
 		return fmt.Errorf("failed to persist inbox message in write-set: %w", err)
 	}
 	item.ID = row.ID
-	seq, err := w.store.inboxSeqByID(w.tx, row.ID)
+	sequence, err := w.store.inboxSequenceByID(w.tx, row.ID)
 	if err != nil {
-		return fmt.Errorf("failed to read assigned inbox seq in write-set: %w", err)
+		return fmt.Errorf("failed to read assigned inbox sequence in write-set: %w", err)
 	}
-	item.Seq = seq
+	item.Sequence = sequence
 	// Journal the hop arrival inside the same transaction: a journal
 	// write failure aborts the slice exactly like an inbox failure.
 	if jw := w.store.journalWriterFor(w.tx); jw != nil {

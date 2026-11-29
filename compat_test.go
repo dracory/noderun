@@ -592,7 +592,7 @@ func RegisterNodeType(typeID string, factory func(Node, *Engine) (nodebase.NodeE
 // write/delete so tests can observe the write-through behaviour.
 type FakeDurableStore struct {
 	mu      sync.Mutex
-	nextSeq int64
+	nextSequence int64
 	rows    map[string]DurableInboxItem // id -> row, per workflow below
 	byWf    map[string][]string         // workflowID -> ids
 	saves   int
@@ -601,7 +601,7 @@ type FakeDurableStore struct {
 
 func NewFakeDurableStore() *FakeDurableStore {
 	return &FakeDurableStore{
-		nextSeq: 1,
+		nextSequence: 1,
 		rows:    map[string]DurableInboxItem{},
 		byWf:    map[string][]string{},
 	}
@@ -622,9 +622,9 @@ func (s *FakeDurableStore) LoadInbox(workflowID string) ([]DurableInboxItem, err
 func (s *FakeDurableStore) SaveInboxItem(item *DurableInboxItem) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	item.Seq = s.nextSeq
-	item.ID = fmt.Sprintf("fake-row-%d", s.nextSeq)
-	s.nextSeq++
+	item.Sequence = s.nextSequence
+	item.ID = fmt.Sprintf("fake-row-%d", s.nextSequence)
+	s.nextSequence++
 	row := *item
 	s.rows[row.ID] = row
 	s.byWf[row.WorkflowID] = append(s.byWf[row.WorkflowID], row.ID)

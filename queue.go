@@ -32,7 +32,8 @@ import (
 //     arms the drainer goroutine and recovers surviving durable rows;
 //     message-time Execute stages the payload into the queue.
 //   - Queue keeps the runtime FIFO (entries carry their durable
-//     row seq) plus the block-policy waitlist. Every staged item is
+//     row sequence) plus the block-policy waitlist. Every staged item
+//     is
 //     persisted through DurableInboxStore BEFORE it becomes drainable;
 //     the row is deleted only after the item is emitted downstream
 //     (at-least-once: a crash between emit and delete re-delivers).
@@ -54,11 +55,12 @@ import (
 
 // queueEntry is one queued item: its persisted row identity ("" only for
 // volatile items or ones admitted from the block waitlist whose persist
-// already ran), the seq exposed through the inspection API, plus the
+// already ran), the sequence exposed through the inspection API, plus
+// the
 // payload clone.
 type queueEntry struct {
 	id         string
-	seq        int64
+	sequence   int64
 	payload    nodestore.MessageInterface
 	enqueuedAt time.Time
 }
@@ -94,9 +96,10 @@ type Queue struct {
 	storeErr error             // sticky store-construction error
 	// volatile marks a memory-only queue (the auto problem queue on an
 	// engine with no durable store): items stage without persistence
-	// and get negative seqs so the ack/delete paths skip store calls.
+	// and get negative sequences so the ack/delete paths skip store
+// calls.
 	volatile    bool
-	volatileSeq int64
+	volatileSequence int64
 	// noOutputWarned latches once the drainer reports an unwired queue,
 	// so the warn event fires once per disconnected period instead of
 	// on every drain signal.
@@ -256,7 +259,7 @@ func (q *Queue) Arm(ctx context.Context) {
 				}
 				q.entries = append(q.entries, queueEntry{
 					id:         rows[i].ID,
-					seq:        rows[i].Seq,
+					sequence:   rows[i].Sequence,
 					payload:    rows[i].Payload,
 					enqueuedAt: rows[i].EnqueuedAt,
 				})
@@ -347,7 +350,7 @@ func (q *Queue) drainOne(_ context.Context) bool {
 	}
 	if !present {
 		q.engine.EmitEvent(q.workflowID, q.node.GetID(), nodebase.NodeName(q.node), "warn",
-			fmt.Sprintf("queue item seq=%d no longer persisted; dropped", entry.seq))
+			fmt.Sprintf("queue item seq=%d no longer persisted; dropped", entry.sequence))
 		q.promote()
 		return true
 	}
@@ -410,7 +413,7 @@ func (q *Queue) promote() {
 			return
 		}
 		next.id = stored.ID
-		next.seq = stored.Seq
+		next.sequence = stored.Sequence
 		q.blocked = q.blocked[1:]
 		q.entries = append(q.entries, next)
 	}
@@ -471,14 +474,15 @@ func (q *Queue) Enqueue(p nodestore.MessageInterface) error {
 
 // persistAndStage writes the durable row then appends the entry. A
 // volatile queue (auto problem queue without a durable store) stages
-// the entry with a negative synthetic seq and an empty id instead —
+// the entry with a negative synthetic sequence and an empty id
+// instead —
 // nothing is persisted and every store-touching path keys off id != "".
 func (q *Queue) persistAndStage(p nodestore.MessageInterface) error {
 	entry := queueEntry{payload: p, enqueuedAt: time.Now()}
 	if q.volatile {
 		q.mu.Lock()
-		q.volatileSeq--
-		entry.seq = q.volatileSeq
+		q.volatileSequence--
+		entry.sequence = q.volatileSequence
 		q.mu.Unlock()
 	} else {
 		store, err := q.queueStore()
@@ -495,7 +499,7 @@ func (q *Queue) persistAndStage(p nodestore.MessageInterface) error {
 			return fmt.Errorf("queue persist failed: %w", err)
 		}
 		entry.id = stored.ID
-		entry.seq = stored.Seq
+		entry.sequence = stored.Sequence
 		entry.enqueuedAt = stored.EnqueuedAt
 	}
 	q.mu.Lock()
@@ -513,7 +517,7 @@ func (q *Queue) Items() []nodebase.QueueItem {
 	defer q.mu.Unlock()
 	items := make([]nodebase.QueueItem, 0, len(q.entries))
 	for _, e := range q.entries {
-		items = append(items, nodebase.QueueItem{Seq: e.seq, EnqueuedAt: e.enqueuedAt, Payload: e.payload})
+		items = append(items, nodebase.QueueItem{Seq: e.sequence, EnqueuedAt: e.enqueuedAt, Payload: e.payload})
 	}
 	return items
 }
@@ -542,14 +546,15 @@ func (q *Queue) SetHold(hold bool) {
 	}
 }
 
-// DeleteItem drops the queued item with the given seq, removing its
+// DeleteItem drops the queued item with the given sequence, removing
+// its
 // persisted row.
-func (q *Queue) DeleteItem(seq int64) error {
+func (q *Queue) DeleteItem(sequence int64) error {
 	q.mu.Lock()
 	idx := -1
 	var removed queueEntry
 	for i, e := range q.entries {
-		if e.seq == seq {
+		if e.sequence == sequence {
 			idx = i
 			removed = e
 			break
@@ -557,7 +562,7 @@ func (q *Queue) DeleteItem(seq int64) error {
 	}
 	if idx < 0 {
 		q.mu.Unlock()
-		return fmt.Errorf("no queued item with seq %d", seq)
+		return fmt.Errorf("no queued item with seq %d", sequence)
 	}
 	q.entries = append(q.entries[:idx], q.entries[idx+1:]...)
 	q.mu.Unlock()
@@ -617,8 +622,8 @@ func (q *Queue) resolveRoutePort(route string) (string, error) {
 // RequeueItem releases one queued item downstream immediately, out of
 // order, and removes its persisted row — the manual single-item release
 // used by the inspection API / dead-letter rework.
-func (q *Queue) RequeueItem(seq int64) error {
-	return q.ReleaseItem(seq, "", "")
+func (q *Queue) RequeueItem(sequence int64) error {
+	return q.ReleaseItem(sequence, "", "")
 }
 
 // ReleaseItem is the route-parameterized requeue used by checkpoints:
@@ -626,7 +631,7 @@ func (q *Queue) RequeueItem(seq int64) error {
 // "output_N" port key; empty = all edges, identical to RequeueItem).
 // On a routed release the payload records the approval metadata under
 // Metadata["checkpoint"] = {route, approvedBy, at}.
-func (q *Queue) ReleaseItem(seq int64, route string, approvedBy string) error {
+func (q *Queue) ReleaseItem(sequence int64, route string, approvedBy string) error {
 	port, err := q.resolveRoutePort(route)
 	if err != nil {
 		return err
@@ -646,7 +651,7 @@ func (q *Queue) ReleaseItem(seq int64, route string, approvedBy string) error {
 	idx := -1
 	var entry queueEntry
 	for i, e := range q.entries {
-		if e.seq == seq {
+		if e.sequence == sequence {
 			idx = i
 			entry = e
 			break
@@ -654,7 +659,7 @@ func (q *Queue) ReleaseItem(seq int64, route string, approvedBy string) error {
 	}
 	if idx < 0 {
 		q.mu.Unlock()
-		return fmt.Errorf("no queued item with seq %d", seq)
+		return fmt.Errorf("no queued item with seq %d", sequence)
 	}
 	q.entries = append(q.entries[:idx], q.entries[idx+1:]...)
 	q.mu.Unlock()
@@ -670,7 +675,7 @@ func (q *Queue) ReleaseItem(seq int64, route string, approvedBy string) error {
 	}
 	if !present {
 		q.promote()
-		return fmt.Errorf("queue item seq=%d no longer persisted", seq)
+		return fmt.Errorf("queue item seq=%d no longer persisted", sequence)
 	}
 
 	// Human-in-the-loop bookkeeping: which route released the item,

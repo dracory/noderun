@@ -1417,7 +1417,7 @@ func (e *WorkflowEngine) loadDurableInboxRows(workflow nodestore.WorkflowInterfa
 // requeueDurable re-queues the pre-activation snapshot of inbox rows that
 // survived a previous run — written by this runner before a crash/restart,
 // or by a dead runner whose workflow lease this runner just took over on a
-// shared store. Rows enter the traversal in seq order and each row is
+// shared store. Rows enter the traversal in sequence order and each row is
 // deleted as it dequeues (at-least-once per row; see inbox_durable.go).
 func (e *WorkflowEngine) requeueDurable(ctx context.Context, workflow nodestore.WorkflowInterface, rows []DurableInboxItem) {
 	if len(rows) == 0 {
@@ -1452,7 +1452,7 @@ func (e *WorkflowEngine) requeueDurable(ctx context.Context, workflow nodestore.
 			if rows[i].NodeID == ProblemQueueAutoNodeID {
 				continue
 			}
-			item := InboxItem{NodeID: rows[i].NodeID, Payload: rows[i].Payload, Seq: rows[i].Seq}
+			item := InboxItem{NodeID: rows[i].NodeID, Payload: rows[i].Payload, Sequence: rows[i].Sequence}
 			if admitter, ok := inboxes.backend.(storedItemAdmitter); ok {
 				// The row stays persisted until its entry dequeues —
 				// a crash mid-drain re-queues the remainder.
@@ -1780,7 +1780,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				}
 				e.journalReleased(travel, workflowID, in, node.GetID(), "journal write failed")
 				requeueConsumed()
-			} else if err := writeSet.CommitWriteSet(item.ID, item.Seq); err != nil {
+			} else if err := writeSet.CommitWriteSet(item.ID, item.Sequence); err != nil {
 				commitErr := fmt.Errorf("inbox write-set commit failed: %w", err)
 				report.record(commitErr)
 				e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", commitErr.Error())

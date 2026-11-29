@@ -16,7 +16,8 @@ import (
 // This file implements the queue node's "dir" storage backend
 // (task folder_backends, decision folder_node):
 // a materialized queue where every staged item is ONE real file,
-// `{seq}-{msgid}.json`, so it can be browsed, edited and re-injected
+// `{sequence}-{msgid}.json`, so it can be browsed, edited and
+// re-injected
 // with ordinary OS tools — debugging and dead-letter rework.
 //
 // Design:
@@ -24,7 +25,8 @@ import (
 //     at arm time. Files deleted behind the engine's back simply do
 //     not load; corrupt files log a warning and stay on disk.
 //   - The filename is NOT trustworthy after external edits — the
-//     authoritative id and seq live in the file body. Filenames exist
+//     authoritative id and sequence live in the file body. Filenames
+//     exist
 //     for humans; every lookup verifies the body's id.
 //   - Writes are atomic: the payload goes to `{name}.tmp` and is
 //     os.Rename'd into place, so a partial .json is never readable
@@ -47,11 +49,14 @@ import (
 // dirQueueFile is the on-disk shape of one queued item. ID is the
 // row identity — a UUIDv7 generated at write time, the same identity
 // contract as the SQL inbox. Files written before the UUIDv7 rule
-// carry no id; their identity falls back to the decimal seq so old
-// files still load and drain (see dirQueueFile.itemID).
+// carry no id; their identity falls back to the decimal sequence so
+// old files still load and drain (see dirQueueFile.itemID).
 type dirQueueFile struct {
 	ID         string       `json:"id"`
-	Seq        int64        `json:"seq"`
+	Sequence   int64        `json:"sequence"`
+	// LegacySeq is the pre-rename `seq` body field: files written before
+	// the seq->sequence naming amendment still load through it.
+	LegacySeq  int64        `json:"seq,omitempty"`
 	WorkflowID string       `json:"workflowId"`
 	NodeID     string       `json:"nodeId"`
 	MsgID      string       `json:"msgId"`
@@ -65,8 +70,8 @@ type dirQueueFile struct {
 // The store's row identity (DurableInboxItem.ID) is a UUIDv7 generated
 // at write time — the same identity contract as the SQL inbox; UUIDv7
 // is the row ID on every store, no exceptions. The filename stays
-// {seq}-{msgid}.json so the directory remains browseable in FIFO order;
-// seq remains the ordering column, never the identity.
+// {sequence}-{msgid}.json so the directory remains browseable in FIFO
+// order; sequence remains the ordering value, never the identity.
 //
 // Storage goes through the nodebase.Fs seam (task remote_fs): a
 // local path uses the os adapter, an sftp:// or ftp:// locator uses the
@@ -82,8 +87,8 @@ type DirQueueStore struct {
 	// matches, so shared dirs cannot cross-delete or cross-reload.
 	owner   string
 	mu      sync.Mutex
-	nextSeq int64
-	scanned bool // whether nextSeq was initialized from a dir scan
+	nextSequence int64
+	scanned      bool // whether nextSequence was initialized from a dir scan
 }
 
 // NewDirQueueStore creates (or reuses) dir as a materialized queue.
@@ -96,7 +101,8 @@ func NewDirQueueStore(dir string) (*DirQueueStore, error) {
 // NewScopedDirQueueStore creates a DirQueueStore that only claims
 // files whose body nodeId equals nodeID. Two queue nodes may then
 // share one directory: each sees, reloads and deletes only its own
-// staged files, and per-node seqs may collide harmlessly (filenames
+// staged files, and per-node sequences may collide harmlessly
+// (filenames
 // stay distinct via the msgid component).
 func NewScopedDirQueueStore(dir, nodeID string) (*DirQueueStore, error) {
 	return newDirQueueStore(nodebase.LocalFs{}, dir, strings.TrimSpace(nodeID))
@@ -119,7 +125,7 @@ func newDirQueueStore(fsys nodebase.Fs, dir, owner string) (*DirQueueStore, erro
 	if err := fsys.MkdirAll(dir); err != nil {
 		return nil, fmt.Errorf("failed to create queue dir %q: %w", dir, err)
 	}
-	return &DirQueueStore{fs: fsys, dir: dir, owner: owner, nextSeq: 1}, nil
+	return &DirQueueStore{fs: fsys, dir: dir, owner: owner, nextSequence: 1}, nil
 }
 
 // Close releases the underlying nodebase.Fs (an sftp/ftp connection; a no-op
@@ -154,9 +160,9 @@ func sanitizeFilename(s string) string {
 	}, s)
 }
 
-// itemFileName builds `{seq}-{msgid}.json`.
-func itemFileName(seq int64, msgID string) string {
-	return fmt.Sprintf("%d-%s.json", seq, sanitizeFilename(msgID))
+// itemFileName builds `{sequence}-{msgid}.json`.
+func itemFileName(sequence int64, msgID string) string {
+	return fmt.Sprintf("%d-%s.json", sequence, sanitizeFilename(msgID))
 }
 
 // scan reads every `*.json` in the dir (skipping `.tmp` fragments and
@@ -198,17 +204,18 @@ func (s *DirQueueStore) scan() []dirQueueFile {
 	return items
 }
 
-// ensureSeq lazily derives nextSeq from the highest seq on disk so a
-// store built over a populated dir never reuses seqs.
+// ensureSequence lazily derives nextSequence from the highest
+// sequence on disk so a store built over a populated dir never reuses
+// sequences.
 // Callers must hold s.mu.
-func (s *DirQueueStore) ensureSeq() {
+func (s *DirQueueStore) ensureSequence() {
 	if s.scanned {
 		return
 	}
 	s.scanned = true
 	for _, it := range s.scan() {
-		if it.Seq >= s.nextSeq {
-			s.nextSeq = it.Seq + 1
+		if it.order() >= s.nextSequence {
+			s.nextSequence = it.order() + 1
 		}
 	}
 }
@@ -222,7 +229,7 @@ func (s *DirQueueStore) writeItem(f dirQueueFile) error {
 	if err != nil {
 		return fmt.Errorf("failed to serialize queue item: %w", err)
 	}
-	final := s.fs.Join(s.dir, itemFileName(f.Seq, f.MsgID))
+	final := s.fs.Join(s.dir, itemFileName(f.Sequence, f.MsgID))
 	tmp := final + ".tmp"
 	if err := s.fs.WriteFile(tmp, raw); err != nil {
 		return fmt.Errorf("failed to write queue item: %w", err)
@@ -236,13 +243,22 @@ func (s *DirQueueStore) writeItem(f dirQueueFile) error {
 
 // itemID returns the row identity of one item file: the UUIDv7 in the
 // body. Files written before the UUIDv7 rule carry no id field; for
-// those, identity falls back to the decimal seq so old files still
-// load, re-read and delete.
+// those, identity falls back to the decimal sequence so old files
+// still load, re-read and delete.
 func (f dirQueueFile) itemID() string {
 	if f.ID != "" {
 		return f.ID
 	}
-	return strconv.FormatInt(f.Seq, 10)
+	return strconv.FormatInt(f.order(), 10)
+}
+
+// order returns the item's ordering value: the renamed `sequence` field
+// or the legacy `seq` field on files written before the amendment.
+func (f dirQueueFile) order() int64 {
+	if f.Sequence != 0 {
+		return f.Sequence
+	}
+	return f.LegacySeq
 }
 
 // pathForID locates the file whose BODY id matches AND that this
@@ -273,20 +289,20 @@ func (s *DirQueueStore) pathForID(id string) string {
 }
 
 // LoadInbox implements DurableInboxStore: scan the dir, return items
-// in seq order. Files removed externally simply do not appear.
+// in sequence order. Files removed externally simply do not appear.
 func (s *DirQueueStore) LoadInbox(workflowID string) ([]DurableInboxItem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.ensureSeq()
+	s.ensureSequence()
 	items := s.scan()
-	sort.Slice(items, func(i, j int) bool { return items[i].Seq < items[j].Seq })
+	sort.Slice(items, func(i, j int) bool { return items[i].order() < items[j].order() })
 	out := make([]DurableInboxItem, 0, len(items))
 	for _, it := range items {
 		out = append(out, DurableInboxItem{
 			ID:         it.itemID(),
 			WorkflowID: workflowID,
 			NodeID:     it.NodeID,
-			Seq:        it.Seq,
+			Sequence:   it.order(),
 			Payload:    it.Payload.toMessage(),
 			EnqueuedAt: it.EnqueuedAt,
 		})
@@ -294,12 +310,13 @@ func (s *DirQueueStore) LoadInbox(workflowID string) ([]DurableInboxItem, error)
 	return out, nil
 }
 
-// SaveInboxItem implements DurableInboxStore: assigns the next seq and
-// a fresh UUIDv7 row id, and writes `{seq}-{msgid}.json` atomically.
+// SaveInboxItem implements DurableInboxStore: assigns the next
+// sequence and a fresh UUIDv7 row id, and writes
+// `{sequence}-{msgid}.json` atomically.
 func (s *DirQueueStore) SaveInboxItem(item *DurableInboxItem) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.ensureSeq()
+	s.ensureSequence()
 	at := item.EnqueuedAt
 	if at.IsZero() {
 		at = time.Now()
@@ -310,7 +327,7 @@ func (s *DirQueueStore) SaveInboxItem(item *DurableInboxItem) error {
 	}
 	f := dirQueueFile{
 		ID:         uuid.NewV7().String(),
-		Seq:        s.nextSeq,
+		Sequence:   s.nextSequence,
 		WorkflowID: item.WorkflowID,
 		NodeID:     item.NodeID,
 		MsgID:      nodebase.GenerateID(),
@@ -320,9 +337,9 @@ func (s *DirQueueStore) SaveInboxItem(item *DurableInboxItem) error {
 	if err := s.writeItem(f); err != nil {
 		return err
 	}
-	s.nextSeq++
+	s.nextSequence++
 	item.ID = f.ID
-	item.Seq = f.Seq
+	item.Sequence = f.Sequence
 	item.EnqueuedAt = at
 	return nil
 }
@@ -386,7 +403,7 @@ func (s *DirQueueStore) LoadInboxItem(workflowID, id string) (*DurableInboxItem,
 		ID:         it.itemID(),
 		WorkflowID: workflowID,
 		NodeID:     it.NodeID,
-		Seq:        it.Seq,
+		Sequence:   it.order(),
 		Payload:    it.Payload.toMessage(),
 		EnqueuedAt: it.EnqueuedAt,
 	}, nil

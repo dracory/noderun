@@ -249,10 +249,11 @@ func TestParseDurableFlag(t *testing.T) {
 	}
 }
 
-// TestRequeueUsesStoredSeq covers the non-durable-backend fallback in
+// TestRequeueUsesStoredSequence covers the non-durable-backend
+// fallback in
 // requeueDurable: leftover rows still drain (transiently) and are
 // removed from the store even when the flow no longer opts in.
-func TestRequeueUsesStoredSeq(t *testing.T) {
+func TestRequeueUsesStoredSequence(t *testing.T) {
 	store := NewFakeDurableStore()
 	workflow := durableTestFlow("wf-undurable", false) // flag removed post-crash
 

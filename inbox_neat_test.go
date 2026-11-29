@@ -40,7 +40,7 @@ func neatInboxTestStore(t *testing.T) *NeatInboxStore {
 	return store
 }
 
-// TestNeatInboxStoreRoundtrip covers save/load ordering (seq defines
+// TestNeatInboxStoreRoundtrip covers save/load ordering (sequence defines
 // per-node FIFO at persist time), payload roundtrip with lineage, and
 // the delete ack.
 func TestNeatInboxStoreRoundtrip(t *testing.T) {
@@ -82,8 +82,8 @@ func TestNeatInboxStoreRoundtrip(t *testing.T) {
 		if rows[i].Payload.GetMetadata()["parentMsgId"] != "parent-"+want {
 			t.Fatalf("row %d lost lineage metadata", i)
 		}
-		if rows[i].Seq <= 0 {
-			t.Fatalf("row %d has no seq", i)
+		if rows[i].Sequence <= 0 {
+			t.Fatalf("row %d has no sequence", i)
 		}
 	}
 
@@ -355,11 +355,11 @@ func TestRestartDeliversDeadRunnersClaimedRow(t *testing.T) {
 	}
 }
 
-// TestNeatInboxStoreExistingReleasedShape verifies the schema-compatible
-// production fix against a table created in the released shape: the identity
-// column remains seq and the claim columns already exist. The constructor
-// must adopt that table without renaming or rebuilding it, and save/claim must
-// continue to work.
+// TestNeatInboxStoreExistingReleasedShape verifies the migration
+// against a table created in the released shape: seq was the identity
+// primary key and the claim columns already exist. The constructor must
+// adopt the table, assign ids, rename seq to sequence, and save/claim
+// must continue to work.
 func TestNeatInboxStoreExistingReleasedShape(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -383,7 +383,8 @@ func TestNeatInboxStoreExistingReleasedShape(t *testing.T) {
 		t.Fatalf("create released-shape inbox table: %v", err)
 	}
 	// One pre-existing row proves the migration preserves payloads and
-	// seqs: it must come back with seq 1 and a freshly assigned id.
+	// ordering values: it must come back with sequence 1 and a freshly
+	// assigned id.
 	if _, err := db.Exec(`INSERT INTO node_inbox_messages (workflow_id, node_id, payload, enqueued_at) VALUES ('pre', 'node', '{"id":"pre-msg","payload":"pre-existing"}', '2026-01-01 00:00:00')`); err != nil {
 		t.Fatalf("seed released-shape row: %v", err)
 	}
@@ -400,15 +401,15 @@ func TestNeatInboxStoreExistingReleasedShape(t *testing.T) {
 	if err := store.SaveInboxItem(item); err != nil {
 		t.Fatalf("save into released-shape table: %v", err)
 	}
-	if item.Seq <= 0 {
-		t.Fatalf("seq was not assigned from existing identity column: %d", item.Seq)
+	if item.Sequence <= 0 {
+		t.Fatalf("sequence was not assigned from existing identity column: %d", item.Sequence)
 	}
 	migrated, err := store.LoadInbox("pre")
 	if err != nil || len(migrated) != 1 {
 		t.Fatalf("migrated row load: rows=%d err=%v", len(migrated), err)
 	}
-	if migrated[0].Seq != 1 {
-		t.Fatalf("migrated row seq = %d, want the preserved 1", migrated[0].Seq)
+	if migrated[0].Sequence != 1 {
+		t.Fatalf("migrated row sequence = %d, want the preserved 1", migrated[0].Sequence)
 	}
 	if migrated[0].ID == "" {
 		t.Fatal("migrated row has no assigned id")
@@ -422,11 +423,11 @@ func TestNeatInboxStoreExistingReleasedShape(t *testing.T) {
 	}
 }
 
-// TestNeatInboxStoreSeqMonotonicFIFO pins the ordering contract: seqs are
-// database-assigned, strictly increasing even across deletes (no recycled
-// seq may reorder a newer row ahead of an older survivor), and LoadInbox
-// returns rows in seq order.
-func TestNeatInboxStoreSeqMonotonicFIFO(t *testing.T) {
+// TestNeatInboxStoreSequenceMonotonicFIFO pins the ordering contract:
+// sequences are database-assigned, strictly increasing even across
+// deletes (no recycled sequence may reorder a newer row ahead of an
+// older survivor), and LoadInbox returns rows in sequence order.
+func TestNeatInboxStoreSequenceMonotonicFIFO(t *testing.T) {
 	store := neatInboxTestStore(t)
 	save := func(payload string) *DurableInboxItem {
 		item := &DurableInboxItem{
@@ -437,44 +438,45 @@ func TestNeatInboxStoreSeqMonotonicFIFO(t *testing.T) {
 		if err := store.SaveInboxItem(item); err != nil {
 			t.Fatalf("save %q: %v", payload, err)
 		}
-		if item.ID == "" || item.Seq <= 0 {
-			t.Fatalf("save %q returned id=%q seq=%d", payload, item.ID, item.Seq)
+		if item.ID == "" || item.Sequence <= 0 {
+			t.Fatalf("save %q returned id=%q sequence=%d", payload, item.ID, item.Sequence)
 		}
 		return item
 	}
 	first := save("first")
 	second := save("second")
-	if second.Seq <= first.Seq {
-		t.Fatalf("seqs not increasing: %d then %d", first.Seq, second.Seq)
+	if second.Sequence <= first.Sequence {
+		t.Fatalf("sequences not increasing: %d then %d", first.Sequence, second.Sequence)
 	}
 
-	// Deleting the lowest seq must not let the next insert reuse it.
+	// Deleting the lowest sequence must not let the next insert reuse
+	// it.
 	if err := store.DeleteInboxItem("fifo", first.ID); err != nil {
 		t.Fatalf("delete first: %v", err)
 	}
 	third := save("third")
-	if third.Seq <= second.Seq {
-		t.Fatalf("post-delete insert recycled seq: %d <= %d", third.Seq, second.Seq)
+	if third.Sequence <= second.Sequence {
+		t.Fatalf("post-delete insert recycled sequence: %d <= %d", third.Sequence, second.Sequence)
 	}
 
 	rows, err := store.LoadInbox("fifo")
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("load: rows=%d err=%v", len(rows), err)
 	}
-	if rows[0].Seq >= rows[1].Seq {
-		t.Fatalf("load not seq-ordered: %d then %d", rows[0].Seq, rows[1].Seq)
+	if rows[0].Sequence >= rows[1].Sequence {
+		t.Fatalf("load not sequence-ordered: %d then %d", rows[0].Sequence, rows[1].Sequence)
 	}
 	if rows[0].Payload.GetPayload() != "second" || rows[1].Payload.GetPayload() != "third" {
 		t.Fatalf("load not FIFO: %q then %q", rows[0].Payload.GetPayload(), rows[1].Payload.GetPayload())
 	}
 }
 
-// TestNeatInboxStoreSeqFIFOTwoStores is the acceptance-criterion test:
-// two store instances on one database interleave writes concurrently,
-// and the drain order is the database-assigned seq order, never the
-// UUIDv7 id order — proven by rewriting one id to a value that sorts
+// TestNeatInboxStoreSequenceFIFOTwoStores is the acceptance-criterion
+// test: two store instances on one database interleave writes
+// concurrently, and the drain order is the database-assigned sequence
+// order, never the UUIDv7 id order — proven by rewriting one id to a value that sorts
 // first and showing the drain is unchanged.
-func TestNeatInboxStoreSeqFIFOTwoStores(t *testing.T) {
+func TestNeatInboxStoreSequenceFIFOTwoStores(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fifo.db")
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -510,7 +512,8 @@ func TestNeatInboxStoreSeqFIFOTwoStores(t *testing.T) {
 	wg.Wait()
 
 	// Distinct assigned ids prove both neat Create calls generated UUIDs;
-	// seqs must be a permutation of 1..40 (unique, gap-free or not).
+	// sequences must be a permutation of 1..40 (unique, gap-free or
+	// not).
 	rows, err := storeA.LoadInbox("fifo")
 	if err != nil || len(rows) != 40 {
 		t.Fatalf("load: rows=%d err=%v", len(rows), err)
@@ -522,19 +525,19 @@ func TestNeatInboxStoreSeqFIFOTwoStores(t *testing.T) {
 			t.Fatalf("row %d id missing or duplicated: %q", i, row.ID)
 		}
 		ids[row.ID] = true
-		if seqs[row.Seq] {
-			t.Fatalf("row %d duplicated seq %d", i, row.Seq)
+		if seqs[row.Sequence] {
+			t.Fatalf("row %d duplicated sequence %d", i, row.Sequence)
 		}
-		seqs[row.Seq] = true
-		if i > 0 && row.Seq < rows[i-1].Seq {
-			t.Fatalf("load not seq-ascending: %d then %d", rows[i-1].Seq, row.Seq)
+		seqs[row.Sequence] = true
+		if i > 0 && row.Sequence < rows[i-1].Sequence {
+			t.Fatalf("load not sequence-ascending: %d then %d", rows[i-1].Sequence, row.Sequence)
 		}
 	}
 
 	// Rewrite the last row's id to a string sorting before every UUIDv7.
 	// If the drain keyed on id, this row would jump to the front; keyed
-	// on seq it must stay last.
-	if _, err := db.Exec("UPDATE node_inbox_messages SET id = '00000000-early' WHERE seq = ?", rows[39].Seq); err != nil {
+	// on sequence it must stay last.
+	if _, err := db.Exec("UPDATE node_inbox_messages SET id = '00000000-early' WHERE sequence = ?", rows[39].Sequence); err != nil {
 		t.Fatalf("rewrite id: %v", err)
 	}
 	after, err := storeA.LoadInbox("fifo")
@@ -542,7 +545,7 @@ func TestNeatInboxStoreSeqFIFOTwoStores(t *testing.T) {
 		t.Fatalf("reload: rows=%d err=%v", len(after), err)
 	}
 	for i := range after {
-		if after[i].Seq != rows[i].Seq {
+		if after[i].Sequence != rows[i].Sequence {
 			t.Fatalf("drain order changed with an id rewrite at position %d", i)
 		}
 	}

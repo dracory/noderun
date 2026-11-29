@@ -5,9 +5,9 @@ import "fmt"
 // This file owns the journal DDL: message_instances,
 // message_travel_events and message_lineage_edges. Every table follows
 // the inbox house identity pattern — a UUIDv7 string `id` primary key
-// plus a database-assigned, unique, monotonically increasing `seq`
-// secondary column for ordering. The per-dialect seq mechanism mirrors
-// node_inbox_messages (see inbox_migration.go):
+// plus a database-assigned, unique, monotonically increasing
+// `sequence` secondary column for ordering. The per-dialect sequence
+// mechanism mirrors node_inbox_messages (see inbox_migration.go):
 //   - PostgreSQL: `bigserial` — a sequence-owned DEFAULT nextval.
 //   - MySQL: `AUTO_INCREMENT` on a non-primary column declared UNIQUE in
 //     the same CREATE TABLE (MySQL requires the auto column to be keyed).
@@ -98,16 +98,16 @@ func journalCreateStatements(driver, table string) ([]string, error) {
 		return append([]string{
 			"CREATE TABLE " + table + " (\n" +
 				"	id varchar(36) NOT NULL PRIMARY KEY,\n" +
-				"	seq bigserial UNIQUE,\n" +
+				"	sequence bigserial UNIQUE,\n" +
 				"	" + columns + "\n)",
 		}, indexes...), nil
 	case "mysql":
-		// The auto_increment seq must be declared a key inside the same
-		// CREATE TABLE — MySQL rejects an unkeyed auto column.
+		// The auto_increment sequence must be declared a key inside the
+		// same CREATE TABLE — MySQL rejects an unkeyed auto column.
 		return append([]string{
 			"CREATE TABLE " + table + " (\n" +
 				"	id varchar(36) NOT NULL,\n" +
-				"	seq bigint unsigned NOT NULL AUTO_INCREMENT UNIQUE,\n" +
+				"	sequence bigint unsigned NOT NULL AUTO_INCREMENT UNIQUE,\n" +
 				"	" + columns + ",\n" +
 				"	PRIMARY KEY (id)\n" +
 				")",
@@ -116,17 +116,17 @@ func journalCreateStatements(driver, table string) ([]string, error) {
 		statements := []string{
 			"CREATE TABLE " + table + " (\n" +
 				"	id varchar(36) NOT NULL PRIMARY KEY,\n" +
-				"	seq integer UNIQUE,\n" +
+				"	sequence integer UNIQUE,\n" +
 				"	" + columns + "\n)",
 		}
 		statements = append(statements, indexes...)
-		seqTable := table + "_seq"
+		seqTable := table + "_sequence"
 		statements = append(statements,
 			"CREATE TABLE IF NOT EXISTS "+seqTable+" (v INTEGER PRIMARY KEY AUTOINCREMENT)",
-			"CREATE TRIGGER IF NOT EXISTS "+table+"_seq_trg AFTER INSERT ON "+table+
-				" WHEN NEW.seq IS NULL BEGIN "+
+			"CREATE TRIGGER IF NOT EXISTS "+table+"_sequence_trg AFTER INSERT ON "+table+
+				" WHEN NEW.sequence IS NULL BEGIN "+
 				"INSERT INTO "+seqTable+" (v) VALUES (NULL); "+
-				"UPDATE "+table+" SET seq = last_insert_rowid() WHERE rowid = NEW.rowid; "+
+				"UPDATE "+table+" SET sequence = last_insert_rowid() WHERE rowid = NEW.rowid; "+
 				"END")
 		return statements, nil
 	default:
@@ -134,13 +134,20 @@ func journalCreateStatements(driver, table string) ([]string, error) {
 	}
 }
 
-// migrateJournalTables creates the three journal tables when absent.
-// The schema exists regardless of the enable flag so turning the
-// journal on needs no migration step; writes are gated by the flag.
+// migrateJournalTables creates the three journal tables when absent
+// and renames a legacy `seq` ordering column to `sequence` on tables
+// created before the naming amendment. The schema exists regardless of
+// the enable flag so turning the journal on needs no migration step;
+// writes are gated by the flag.
 func (s *NeatInboxStore) migrateJournalTables() error {
 	schema := s.db.Schema()
 	for _, table := range []string{messageInstancesTable, messageTravelEventsTable, messageLineageEdgesTable} {
 		if schema.HasTable(table) {
+			if schema.HasColumn(table, "seq") {
+				if err := schema.RenameColumn(table, "seq", "sequence"); err != nil {
+					return fmt.Errorf("journal migrate %s rename seq to sequence: %w", table, err)
+				}
+			}
 			continue
 		}
 		statements, err := journalCreateStatements(s.driver, table)

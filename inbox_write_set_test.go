@@ -21,7 +21,7 @@ func seedWriteSetRow(t *testing.T, store *NeatInboxStore, workflowID, nodeID, me
 	if err := store.SaveInboxItem(item); err != nil {
 		t.Fatalf("seed inbox row: %v", err)
 	}
-	if item.Seq <= 0 {
+	if item.Sequence <= 0 {
 		t.Fatal("seed inbox row did not receive a sequence")
 	}
 	return item
@@ -118,7 +118,7 @@ func TestInboxWriteSetRollbackReleasesNoRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load owned rows: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Seq != source.Seq || rows[0].NodeID != "source" {
+	if len(rows) != 1 || rows[0].Sequence != source.Sequence || rows[0].NodeID != "source" {
 		t.Fatalf("rollback lost or duplicated the source row: %+v", rows)
 	}
 	if err := store.ReleaseInboxClaim("wf", source.ID, "runner-a"); err != nil {
@@ -128,7 +128,7 @@ func TestInboxWriteSetRollbackReleasesNoRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load reopened rows: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Seq != source.Seq {
+	if len(rows) != 1 || rows[0].Sequence != source.Sequence {
 		t.Fatalf("released source row is not immediately claimable by another runner: %+v", rows)
 	}
 }
@@ -176,7 +176,7 @@ func TestInboxWriteSetRejectsWrongOwner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load runner-b rows: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Seq != source.Seq || rows[0].NodeID != "source" {
+	if len(rows) != 1 || rows[0].Sequence != source.Sequence || rows[0].NodeID != "source" {
 		t.Fatalf("stale write-set altered the inbox: %+v", rows)
 	}
 }
@@ -210,7 +210,7 @@ func TestDurableBackendPipelinesNextClaim(t *testing.T) {
 		t.Fatalf("load seeded source: rows=%d err=%v", len(rows), err)
 	}
 	sourceID := rows[0].ID
-	sourceSeq := rows[0].Seq
+	sourceSequence := rows[0].Sequence
 	item, ok, err := backend.Dequeue()
 	if err != nil || !ok || item.ID != sourceID {
 		t.Fatalf("dequeue source: item=%+v ok=%v err=%v", item, ok, err)
@@ -221,7 +221,7 @@ func TestDurableBackendPipelinesNextClaim(t *testing.T) {
 	if err := backend.Enqueue(InboxItem{NodeID: "next", Payload: nodestore.NewMessage().SetID("next")}); err != nil {
 		t.Fatalf("enqueue next in write-set: %v", err)
 	}
-	if err := controller.CommitWriteSet(sourceID, sourceSeq); err != nil {
+	if err := controller.CommitWriteSet(sourceID, sourceSequence); err != nil {
 		t.Fatalf("commit write-set: %v", err)
 	}
 	if err := db.Close(); err != nil {
@@ -231,7 +231,7 @@ func TestDurableBackendPipelinesNextClaim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preclaimed next row required a database claim: %v", err)
 	}
-	if !ok || next.NodeID != "next" || next.Seq == 0 {
+	if !ok || next.NodeID != "next" || next.Sequence == 0 {
 		t.Fatalf("wrong preclaimed dequeue: item=%+v ok=%v", next, ok)
 	}
 }

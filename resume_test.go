@@ -108,7 +108,7 @@ func TestResumeDeployedRestartsDeployedWorkflows(t *testing.T) {
 // exactly what a restarted engine's requeueDurable recovers.
 type memDurableStore struct {
 	mu     sync.Mutex
-	seq    int64
+	sequence int64
 	rows   map[string]DurableInboxItem
 	byWfID map[string][]string
 }
@@ -130,9 +130,9 @@ func (s *memDurableStore) LoadInbox(workflowID string) ([]DurableInboxItem, erro
 func (s *memDurableStore) SaveInboxItem(item *DurableInboxItem) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.seq++
-	item.Seq = s.seq
-	item.ID = fmt.Sprintf("mem-row-%d", s.seq)
+	s.sequence++
+	item.Sequence = s.sequence
+	item.ID = fmt.Sprintf("mem-row-%d", s.sequence)
 	s.rows[item.ID] = *item
 	s.byWfID[item.WorkflowID] = append(s.byWfID[item.WorkflowID], item.ID)
 	return nil

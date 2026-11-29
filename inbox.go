@@ -53,13 +53,14 @@ import (
 // clone it will receive when executed. ID carries the persisted row id
 // for claim-capable durable stores ("" = transient or already-acked on
 // dequeue): the engine passes it to inbox.ack after dispatch so the row
-// outlives mid-process crashes. Seq is the database-assigned ordering
-// value of that row (FIFO metadata only, never used for addressing).
+// outlives mid-process crashes. Sequence is the database-assigned
+// ordering value of that row (FIFO metadata only, never used for
+// addressing).
 type InboxItem struct {
 	NodeID  string
 	Payload nodestore.MessageInterface
 	ID      string
-	Seq     int64
+	Sequence int64
 }
 
 // InboxBackend is the storage contract behind node inboxes. The memory

@@ -28,8 +28,8 @@ import (
 //     the traversal; a persist failure fails the offer (reported as an
 //     inbox error event) rather than silently degrading to memory.
 //   - Ordering is preserved by the store's monotonically increasing
-//     sequence column, assigned at persist time; LoadInbox returns rows
-//     in seq order.
+//     sequence column, assigned at persist time; LoadInbox returns
+//     rows in sequence order.
 //   - Items parked on the block-policy waitlist are not yet persisted
 //     (they were never admitted); capacity bounds that loss.
 //   - The in-memory entry list is a traversal-time cache; the DB row is
@@ -38,7 +38,7 @@ import (
 // Claim lifecycle (stores implementing InboxClaimer, e.g.
 // NeatInboxStore): Dequeue transitions the row pending -> claimed via
 // an atomic conditional UPDATE (claimed_by = runner id, claim_expires_at
-// = now + claim TTL), and Ack(seq) deletes it only AFTER the item was
+// = now + claim TTL), and Ack(id) deletes it only AFTER the item was
 // dispatched to the node and its downstream offers persisted. A crash
 // between claim and ack leaves a 'claimed' row — distinguishable from
 // never-picked-up 'pending' — which becomes claimable again after
@@ -49,7 +49,7 @@ import (
 //
 // Restart / cross-runner:
 //   - On every workflow start the engine re-queues surviving rows for
-//     that workflow in seq order (see requeueDurable in engine.go).
+//     that workflow in sequence order (see requeueDurable in engine.go).
 //   - Multi-runner: runners sharing one DSN share the
 //     node_inbox_messages table. nodestore.WorkflowInterface leases
 //     (engine_lease.go) guarantee at most one runner executes a
@@ -64,14 +64,14 @@ import (
 
 // DurableInboxItem is one persisted inbox row. ID is the row's identity —
 // a UUIDv7 string for the SQL store — assigned by the store on save and
-// used by every claim, ack and lookup. Seq is the database-assigned
-// monotonically increasing ordering value: LoadInbox returns rows in seq
-// order, which defines global dequeue order.
+// used by every claim, ack and lookup. Sequence is the database-assigned
+// monotonically increasing ordering value: LoadInbox returns rows in
+// sequence order, which defines global dequeue order.
 type DurableInboxItem struct {
 	ID         string
 	WorkflowID string
 	NodeID     string
-	Seq        int64
+	Sequence   int64
 	Payload    nodestore.MessageInterface
 	EnqueuedAt time.Time
 }
@@ -79,12 +79,12 @@ type DurableInboxItem struct {
 // DurableInboxStore is the persistence contract behind the durable
 // inbox backend. It lives in flowrunner (like LeaseStore) because the
 // import direction is flowadmin/storage -> flowrunner.
-// Implementations must return rows ordered by Seq.
+// Implementations must return rows ordered by Sequence.
 type DurableInboxStore interface {
 	// LoadInbox returns all surviving queued items for a workflow in
 	// sequence order.
 	LoadInbox(workflowID string) ([]DurableInboxItem, error)
-	// SaveInboxItem persists item and fills in its ID and Seq.
+	// SaveInboxItem persists item and fills in its ID and Sequence.
 	SaveInboxItem(item *DurableInboxItem) error
 	// DeleteInboxItem removes one persisted row (delivery ack).
 	DeleteInboxItem(workflowID, id string) error
@@ -139,7 +139,7 @@ type inboxAcker interface {
 type sliceWriteSetController interface {
 	WriteSetSupported() bool
 	BeginWriteSet(ctx context.Context) error
-	CommitWriteSet(ackID string, ackSeq int64) error
+	CommitWriteSet(ackID string, ackSequence int64) error
 	RollbackWriteSet() error
 	ReleaseWriteSetClaim(id string) error
 	RequeueWriteSetItem(item InboxItem, id string)
@@ -150,11 +150,12 @@ type sliceWriteSetController interface {
 }
 
 // durableEntry pairs a queued item with its persisted row identity ("" =
-// transient, never written to the store) and its assigned ordering seq.
+// transient, never written to the store) and its assigned ordering
+// sequence.
 type durableEntry struct {
 	item       InboxItem
 	id         string
-	seq        int64
+	sequence   int64
 	preclaimed bool
 }
 
@@ -224,7 +225,7 @@ func (b *durableInboxBackend) SetClaimant(runnerID string, ttl time.Duration) {
 func (b *durableInboxBackend) AdmitStored(item InboxItem, id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.entries = append(b.entries, durableEntry{item: item, id: id, seq: item.Seq})
+	b.entries = append(b.entries, durableEntry{item: item, id: id, sequence: item.Sequence})
 	b.pending[item.NodeID]++
 }
 
@@ -308,7 +309,8 @@ func (b *durableInboxBackend) RecordJournalSlice(slice *JournalSlice) error {
 
 // RollbackWriteSet rolls back a definite pre-commit failure and restores the
 // queue entries snapshot taken at BeginWriteSet. The engine invokes the claim
-// release compensation separately because it knows the consumed row seq.
+// release compensation separately because it knows the consumed row
+// sequence.
 func (b *durableInboxBackend) RollbackWriteSet() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -317,7 +319,8 @@ func (b *durableInboxBackend) RollbackWriteSet() error {
 
 // RequeueWriteSetItem returns the consumed row to the front of this
 // traversal-local queue after a write-set failure. No new database row is
-// inserted: seq still identifies the original durable row. If an ambiguous
+// inserted: sequence still identifies the original durable row. If an
+// ambiguous
 // commit actually deleted that row, the later dequeue claim simply misses and
 // the local copy is dropped; if the write-set rolled back, the claim succeeds
 // and the slice is retried instead of being stranded outside every runner's
@@ -353,7 +356,7 @@ func (b *durableInboxBackend) ReleaseWriteSetClaim(id string) error {
 // committed), so the in-memory entries are retained: rows that did commit can
 // be claimed normally, while rows that did not commit simply fail their later
 // claim check and are skipped.
-func (b *durableInboxBackend) CommitWriteSet(ackID string, ackSeq int64) error {
+func (b *durableInboxBackend) CommitWriteSet(ackID string, ackSequence int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	writeSet := b.writeSet
@@ -388,10 +391,11 @@ func (b *durableInboxBackend) CommitWriteSet(ackID string, ackSeq int64) error {
 	// This preserves one write commit per steady-state processing slice without
 	// holding a transaction or row lock across node execution: the claim
 	// commits here, execution starts only after Commit returns. The consumed
-	// row is confirmed and acked first, and only a higher-seq next row is
-	// pre-claimed, so concurrent slices touch claim rows in ascending seq order
+	// row is confirmed and acked first, and only a higher-sequence next
+	// row is pre-claimed, so concurrent slices touch claim rows in
+	// ascending sequence order
 	// instead of inviting cross-row lock-order deadlocks on InnoDB.
-	if len(b.entries) > 0 && b.entries[0].id != "" && b.entries[0].seq > ackSeq && !b.entries[0].preclaimed && b.writeSetOwner != "" && b.writeSetTTL > 0 {
+	if len(b.entries) > 0 && b.entries[0].id != "" && b.entries[0].sequence > ackSequence && !b.entries[0].preclaimed && b.writeSetOwner != "" && b.writeSetTTL > 0 {
 		preclaimed, err := writeSet.ClaimInboxItem(b.workflowID, b.entries[0].id, b.writeSetOwner, b.writeSetTTL)
 		if err != nil {
 			rollbackErr := b.rollbackWriteSetLocked()
@@ -441,7 +445,7 @@ func (b *durableInboxBackend) Enqueue(item InboxItem) error {
 			return fmt.Errorf("durable inbox persist failed: %w", err)
 		}
 		entry.id = stored.ID
-		entry.seq = stored.Seq
+		entry.sequence = stored.Sequence
 	}
 	b.entries = append(b.entries, entry)
 	b.pending[item.NodeID]++
@@ -466,7 +470,7 @@ func (b *durableInboxBackend) Dequeue() (InboxItem, bool, error) {
 				// The previous slice committed this row's claim in its write-set.
 				// No second autocommit claim is needed before execution.
 				entry.item.ID = entry.id
-				entry.item.Seq = entry.seq
+				entry.item.Sequence = entry.sequence
 			} else if claims && b.claimant != "" && b.claimTTL > 0 {
 				claimed, err := claimer.ClaimInboxItem(b.workflowID, entry.id, b.claimant, b.claimTTL)
 				if err != nil {
@@ -482,7 +486,7 @@ func (b *durableInboxBackend) Dequeue() (InboxItem, bool, error) {
 				// Keep the row identity on the item so the engine acks
 				// (deletes) the row after dispatch completes.
 				entry.item.ID = entry.id
-				entry.item.Seq = entry.seq
+				entry.item.Sequence = entry.sequence
 			} else {
 				if err := b.store.DeleteInboxItem(b.workflowID, entry.id); err != nil {
 					return InboxItem{}, false, fmt.Errorf("durable inbox ack failed: %w", err)

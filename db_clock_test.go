@@ -118,7 +118,7 @@ func TestNeatInboxStoreExpiryUsesDatabaseClockProbe(t *testing.T) {
 		t.Fatalf("rival load row count = %d, want the 2 unclaimed rows only", len(rows))
 	}
 	for _, row := range rows {
-		if row.Seq == item.Seq {
+		if row.Sequence == item.Sequence {
 			t.Fatal("rival saw the live claim under the probed database clock")
 		}
 	}
@@ -143,7 +143,7 @@ func TestNeatInboxStoreExpiryUsesDatabaseClockProbe(t *testing.T) {
 	}
 	foundExpired := false
 	for _, row := range rows {
-		if row.Seq == item.Seq {
+		if row.Sequence == item.Sequence {
 			foundExpired = true
 		}
 	}

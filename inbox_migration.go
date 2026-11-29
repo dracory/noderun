@@ -6,31 +6,33 @@ import (
 	"uuid"
 )
 
-// This file owns the node_inbox_messages DDL: the current id/seq shape
-// and the automatic migration from the released seq-primary-key shape.
+// This file owns the node_inbox_messages DDL: the current id/sequence
+// shape and the automatic migration from the released seq-primary-key
+// shape.
 //
 // Row identity is the string `id` primary key — a UUIDv7 generated
-// client-side by neat's Create before the INSERT. `seq` is a
+// client-side by neat's Create before the INSERT. `sequence` is a
 // database-assigned, unique, indexed, monotonically increasing secondary
 // column used only for FIFO ordering. Gaps are acceptable; reordering is
-// not. The per-dialect seq mechanism:
+// not. The per-dialect sequence mechanism:
 //   - PostgreSQL: `bigserial` — a sequence-owned DEFAULT nextval.
 //   - MySQL: `AUTO_INCREMENT` on a non-primary column declared UNIQUE in
 //     the same CREATE TABLE (MySQL requires the auto column to be keyed).
 //   - SQLite/Turso: plain `integer` populated by an AFTER INSERT trigger
 //     from the dedicated AUTOINCREMENT sequence table
-//     node_inbox_messages_seq — SQLite only auto-assigns an INTEGER
+//     node_inbox_messages_sequence — SQLite only auto-assigns an INTEGER
 //     PRIMARY KEY, and `id` holds that place here.
 
-// inboxSeqTable is the SQLite sequence table backing the seq trigger.
-const inboxSeqTable = "node_inbox_messages_seq"
+// inboxSequenceTable is the SQLite sequence table backing the
+// sequence-assigning trigger.
+const inboxSequenceTable = "node_inbox_messages_sequence"
 
-// inboxSeqTrigger assigns the next strictly increasing sequence value to
-// rows inserted without an explicit seq. The NULL insert assigns the
-// sequence table's next AUTOINCREMENT rowid (SQLite rejects DEFAULT
-// VALUES inside a trigger body); last_insert_rowid() then reads that
-// same-connection rowid.
-const inboxSeqTrigger = "node_inbox_messages_seq_trg"
+// inboxSequenceTrigger assigns the next strictly increasing sequence
+// value to rows inserted without an explicit sequence. The NULL insert
+// assigns the sequence table's next AUTOINCREMENT rowid (SQLite rejects
+// DEFAULT VALUES inside a trigger body); last_insert_rowid() then reads
+// that same-connection rowid.
+const inboxSequenceTrigger = "node_inbox_messages_sequence_trg"
 
 func isSQLiteDriver(driver string) bool {
 	return driver == "sqlite" || driver == "turso"
@@ -50,26 +52,27 @@ func inboxColumnsDDL() string {
 }
 
 // inboxCreateStatements returns the DDL that creates the current
-// id/seq-shaped inbox table (and, on SQLite, its sequence support).
+// id/sequence-shaped inbox table (and, on SQLite, its sequence
+// support).
 func inboxCreateStatements(driver string) ([]string, error) {
 	switch driver {
 	case "postgres":
 		return []string{
 			`CREATE TABLE node_inbox_messages (
 				id varchar(36) NOT NULL PRIMARY KEY,
-				seq bigserial UNIQUE,
+				sequence bigserial UNIQUE,
 				` + inboxColumnsDDL() + `
 			)`,
 			`CREATE INDEX node_inbox_messages_workflow_id_index ON node_inbox_messages (workflow_id)`,
 		}, nil
 	case "mysql":
-		// The auto_increment seq must be declared a key inside the same
-		// CREATE TABLE — MySQL rejects an unkeyed auto column, so the
-		// UNIQUE attribute cannot wait for a follow-up CREATE INDEX.
+		// The auto_increment sequence must be declared a key inside the
+		// same CREATE TABLE — MySQL rejects an unkeyed auto column, so
+		// the UNIQUE attribute cannot wait for a follow-up CREATE INDEX.
 		return []string{
 			`CREATE TABLE node_inbox_messages (
 				id varchar(36) NOT NULL,
-				seq bigint unsigned NOT NULL AUTO_INCREMENT UNIQUE,
+				sequence bigint unsigned NOT NULL AUTO_INCREMENT UNIQUE,
 				` + inboxColumnsDDL() + `,
 				PRIMARY KEY (id),
 				INDEX node_inbox_messages_workflow_id_index (workflow_id)
@@ -79,32 +82,32 @@ func inboxCreateStatements(driver string) ([]string, error) {
 		return append([]string{
 			`CREATE TABLE node_inbox_messages (
 				id varchar(36) NOT NULL PRIMARY KEY,
-				seq integer UNIQUE,
+				sequence integer UNIQUE,
 				` + inboxColumnsDDL() + `
 			)`,
 			`CREATE INDEX node_inbox_messages_workflow_id_index ON node_inbox_messages (workflow_id)`,
-		}, sqliteSeqSupportStatements()...), nil
+		}, sqliteSequenceSupportStatements()...), nil
 	default:
 		return nil, fmt.Errorf("inbox store: unsupported driver %q", driver)
 	}
 }
 
-// sqliteSeqSupportStatements returns the sequence table and the trigger
-// that assigns database-generated seq values on SQLite.
-func sqliteSeqSupportStatements() []string {
+// sqliteSequenceSupportStatements returns the sequence table and the
+// trigger that assigns database-generated sequence values on SQLite.
+func sqliteSequenceSupportStatements() []string {
 	return []string{
-		`CREATE TABLE IF NOT EXISTS ` + inboxSeqTable + ` (v INTEGER PRIMARY KEY AUTOINCREMENT)`,
-		`CREATE TRIGGER IF NOT EXISTS ` + inboxSeqTrigger + ` AFTER INSERT ON ` + inboxMessagesTable + `
-			WHEN NEW.seq IS NULL
+		`CREATE TABLE IF NOT EXISTS ` + inboxSequenceTable + ` (v INTEGER PRIMARY KEY AUTOINCREMENT)`,
+		`CREATE TRIGGER IF NOT EXISTS ` + inboxSequenceTrigger + ` AFTER INSERT ON ` + inboxMessagesTable + `
+			WHEN NEW.sequence IS NULL
 			BEGIN
-				INSERT INTO ` + inboxSeqTable + ` (v) VALUES (NULL);
-				UPDATE ` + inboxMessagesTable + ` SET seq = last_insert_rowid() WHERE rowid = NEW.rowid;
+				INSERT INTO ` + inboxSequenceTable + ` (v) VALUES (NULL);
+				UPDATE ` + inboxMessagesTable + ` SET sequence = last_insert_rowid() WHERE rowid = NEW.rowid;
 			END`,
 	}
 }
 
-// createInboxTable creates the current id/seq-shaped table on an empty
-// database.
+// createInboxTable creates the current id/sequence-shaped table on an
+// empty database.
 func (s *NeatInboxStore) createInboxTable() error {
 	statements, err := inboxCreateStatements(s.driver)
 	if err != nil {
@@ -119,9 +122,12 @@ func (s *NeatInboxStore) createInboxTable() error {
 }
 
 // migrateSeqPrimaryKeyShape upgrades a table created in the released
-// shape (auto-increment `seq` primary key, no `id` column) to the current
-// id/seq shape. Every row keeps its payload and its seq value; each gains
-// a freshly generated UUIDv7 id.
+// shape (auto-increment `seq` primary key, no `id` column) to the
+// intermediate id/seq shape. Every row keeps its payload and its ordering
+// value; each gains a freshly generated UUIDv7 id. The released `seq`
+// column name still exists after this upgrade — migrate() renames it to
+// `sequence` next, so this file keeps reading and writing `seq` here as
+// the documented legacy-read path.
 func (s *NeatInboxStore) migrateSeqPrimaryKeyShape() error {
 	switch s.driver {
 	case "postgres":
@@ -144,8 +150,9 @@ func (s *NeatInboxStore) execDDL(statement string) error {
 	return nil
 }
 
-// assignInboxRowIDs lists the existing seqs in order and fills each row's
-// id with a new UUIDv7 through the supplied update closure.
+// assignInboxRowIDs lists the existing ordering values in order and
+// fills each row's id with a new UUIDv7 through the supplied update
+// closure.
 func (s *NeatInboxStore) assignInboxRowIDs(listSeqs func() ([]int64, error), setID func(seq int64, id string) error) error {
 	seqs, err := listSeqs()
 	if err != nil {
@@ -161,7 +168,8 @@ func (s *NeatInboxStore) assignInboxRowIDs(listSeqs func() ([]int64, error), set
 
 // migrateSeqPKPostgres upgrades the released shape on PostgreSQL. The
 // bigserial seq keeps its sequence-owned default, so after the primary
-// key moves to id the column remains database-assigned.
+// key moves to id the column remains database-assigned; migrate() then
+// renames it to `sequence`.
 func (s *NeatInboxStore) migrateSeqPKPostgres() error {
 	if err := s.execDDL(`ALTER TABLE ` + inboxMessagesTable + ` ADD COLUMN id varchar(36)`); err != nil {
 		return err
@@ -183,7 +191,7 @@ func (s *NeatInboxStore) migrateSeqPKPostgres() error {
 		`ALTER TABLE ` + inboxMessagesTable + ` ALTER COLUMN id SET NOT NULL`,
 		`ALTER TABLE ` + inboxMessagesTable + ` DROP CONSTRAINT node_inbox_messages_pkey`,
 		`ALTER TABLE ` + inboxMessagesTable + ` ADD PRIMARY KEY (id)`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS node_inbox_messages_seq_key ON ` + inboxMessagesTable + ` (seq)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS node_inbox_messages_sequence_key ON ` + inboxMessagesTable + ` (seq)`,
 	} {
 		if err := s.execDDL(statement); err != nil {
 			return err
@@ -210,10 +218,11 @@ func (s *NeatInboxStore) listInboxSeqs() ([]int64, error) {
 	return seqs, rows.Err()
 }
 
-// migrateSeqPKMySQL upgrades the released shape on MySQL. The unique key
-// on seq is added BEFORE the primary key moves: an AUTO_INCREMENT column
-// must stay keyed at every step, and one ALTER statement swaps the
-// primary key while that unique index already exists.
+// migrateSeqPKMySQL upgrades the released shape on MySQL. The unique
+// key on seq is added BEFORE the primary key moves: an AUTO_INCREMENT
+// column must stay keyed at every step, and one ALTER statement swaps
+// the primary key while that unique index already exists; migrate() then
+// renames the column to `sequence`.
 func (s *NeatInboxStore) migrateSeqPKMySQL() error {
 	if err := s.execDDL(`ALTER TABLE ` + inboxMessagesTable + ` ADD COLUMN id varchar(36) NULL`); err != nil {
 		return err
@@ -233,7 +242,7 @@ func (s *NeatInboxStore) migrateSeqPKMySQL() error {
 	}
 	for _, statement := range []string{
 		`ALTER TABLE ` + inboxMessagesTable + ` MODIFY COLUMN id varchar(36) NOT NULL`,
-		`ALTER TABLE ` + inboxMessagesTable + ` ADD UNIQUE KEY node_inbox_messages_seq_key (seq)`,
+		`ALTER TABLE ` + inboxMessagesTable + ` ADD UNIQUE KEY node_inbox_messages_sequence_key (seq)`,
 		`ALTER TABLE ` + inboxMessagesTable + ` DROP PRIMARY KEY, ADD PRIMARY KEY (id)`,
 	} {
 		if err := s.execDDL(statement); err != nil {
@@ -243,12 +252,13 @@ func (s *NeatInboxStore) migrateSeqPKMySQL() error {
 	return nil
 }
 
-// migrateSeqPKSQLite upgrades the released shape on SQLite by rebuilding
-// the table: SQLite cannot drop or replace a column-level INTEGER PRIMARY
-// KEY, so the rows are copied into a new id/seq table inside one
-// transaction, then the table is renamed into place. seq values are
-// preserved; the sequence table is seeded past the maximum so assigned
-// values continue strictly increasing.
+// migrateSeqPKSQLite upgrades the released shape on SQLite by
+// rebuilding the table: SQLite cannot drop or replace a column-level
+// INTEGER PRIMARY KEY, so the rows are copied into a new id/sequence
+// table inside one transaction, then the table is renamed into place —
+// the rebuild IS the seq->sequence rename on this dialect. Ordering
+// values are preserved; the sequence table is seeded past the maximum so
+// assigned values continue strictly increasing.
 func (s *NeatInboxStore) migrateSeqPKSQLite() error {
 	tx, err := s.sqlDB.Begin()
 	if err != nil {
@@ -263,7 +273,7 @@ func (s *NeatInboxStore) migrateSeqPKSQLite() error {
 
 	if _, err := tx.Exec(`CREATE TABLE node_inbox_messages_new (
 		id varchar(36) NOT NULL PRIMARY KEY,
-		seq integer UNIQUE,
+		sequence integer UNIQUE,
 		` + inboxColumnsDDL() + `
 	)`); err != nil {
 		return fmt.Errorf("inbox migration create new table: %w", err)
@@ -296,7 +306,7 @@ func (s *NeatInboxStore) migrateSeqPKSQLite() error {
 		return fmt.Errorf("inbox migration close released rows: %w", err)
 	}
 
-	insert := `INSERT INTO node_inbox_messages_new (id, seq, workflow_id, node_id, payload, status, claimed_by, claimed_at, claim_expires_at, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	insert := `INSERT INTO node_inbox_messages_new (id, sequence, workflow_id, node_id, payload, status, claimed_by, claimed_at, claim_expires_at, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	var maxSeq int64
 	for _, r := range pending {
 		if _, err := tx.Exec(insert, uuid.NewV7().String(), r.seq, r.workflowID, r.nodeID, r.payload, r.status, r.claimedBy, r.claimedAt, r.claimExpiresAt, r.enqueuedAt); err != nil {
@@ -316,13 +326,13 @@ func (s *NeatInboxStore) migrateSeqPKSQLite() error {
 			return fmt.Errorf("inbox migration swap table: %w", err)
 		}
 	}
-	for _, statement := range sqliteSeqSupportStatements() {
+	for _, statement := range sqliteSequenceSupportStatements() {
 		if _, err := tx.Exec(statement); err != nil {
-			return fmt.Errorf("inbox migration seq support: %w", err)
+			return fmt.Errorf("inbox migration sequence support: %w", err)
 		}
 	}
 	if maxSeq > 0 {
-		if _, err := tx.Exec(`INSERT INTO `+inboxSeqTable+` (v) VALUES (?)`, maxSeq); err != nil {
+		if _, err := tx.Exec(`INSERT INTO `+inboxSequenceTable+` (v) VALUES (?)`, maxSeq); err != nil {
 			return fmt.Errorf("inbox migration seed sequence: %w", err)
 		}
 	}
