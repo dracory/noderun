@@ -3,39 +3,82 @@
 package integrationtests
 
 import (
-	"database/sql"
-	"fmt"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/dracory/neat"
+	contractsdb "github.com/dracory/neat/contracts/database"
+	contractsschema "github.com/dracory/neat/contracts/database/schema"
+	neatdb "github.com/dracory/neat/database"
 	noderunner "github.com/dracory/noderun"
 	"github.com/dracory/nodestore"
 )
 
-// releasedShapeDDL returns the CREATE TABLE for the released
-// node_inbox_messages shape: `seq` as the auto-increment primary key,
-// no `id` column. These fixtures prove the store constructor migrates a
-// released database — UUIDv7 ids are assigned, `seq` is renamed to
-// `sequence`, and every ordering value survives.
-func releasedShapeDDL(dialect string) (string, error) {
-	columns := "\n" +
-		"\t\tworkflow_id varchar(255) NOT NULL,\n" +
-		"\t\tnode_id varchar(255) NOT NULL,\n" +
-		"\t\tpayload text NOT NULL,\n" +
-		"\t\tstatus varchar(255) NULL,\n" +
-		"\t\tclaimed_by varchar(255) NULL,\n" +
-		"\t\tclaimed_at varchar(255) NULL,\n" +
-		"\t\tclaim_expires_at varchar(255) NULL,\n" +
-		"\t\tenqueued_at "
-	switch dialect {
-	case "postgres":
-		return "CREATE TABLE node_inbox_messages (\n\t\tseq bigserial PRIMARY KEY,\n" + columns + "timestamp NULL\n\t)", nil
-	case "mysql":
-		return "CREATE TABLE node_inbox_messages (\n\t\tseq bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY,\n" + columns + "datetime NULL\n\t)", nil
-	case "sqlite":
-		return "CREATE TABLE node_inbox_messages (\n\t\tseq INTEGER PRIMARY KEY AUTOINCREMENT,\n\t\tworkflow_id TEXT NOT NULL,\n\t\tnode_id TEXT NOT NULL,\n\t\tpayload TEXT NOT NULL,\n\t\tstatus TEXT,\n\t\tclaimed_by TEXT,\n\t\tclaimed_at TEXT,\n\t\tclaim_expires_at TEXT,\n\t\tenqueued_at DATETIME\n\t)", nil
-	default:
-		return "", fmt.Errorf("unknown dialect %q", dialect)
+// releasedInboxRow models the released node_inbox_messages shape — an
+// auto-increment `seq` primary key and no `id` column — so both schema
+// creation and seeding go through neat, never raw SQL.
+type releasedInboxRow struct {
+	Seq            int64  `db:"seq"`
+	WorkflowID     string `db:"workflow_id"`
+	NodeID         string `db:"node_id"`
+	Payload        string `db:"payload"`
+	Status         string `db:"status"`
+	ClaimedBy      string `db:"claimed_by"`
+	ClaimedAt      string `db:"claimed_at"`
+	ClaimExpiresAt string `db:"claim_expires_at"`
+	EnqueuedAt     string `db:"enqueued_at"`
+}
+
+// TableName pins the released table name.
+func (releasedInboxRow) TableName() string { return "node_inbox_messages" }
+
+// releasedShapeSetup drops any stale inbox table, recreates the released
+// seq-primary-key shape via neat's schema builder, and seeds the two
+// fixture rows through neat.
+func releasedShapeSetup(t *testing.T, ndb *neatdb.Database, dialect string) {
+	t.Helper()
+	if err := ndb.Schema().DropIfExists("node_inbox_messages"); err != nil {
+		t.Fatalf("drop stale inbox table: %v", err)
+	}
+	err := ndb.Schema().Create("node_inbox_messages", func(tb contractsschema.Blueprint) {
+		tb.ID("seq")
+		tb.String("workflow_id")
+		tb.String("node_id")
+		tb.Text("payload")
+		tb.String("status").Nullable()
+		tb.String("claimed_by").Nullable()
+		tb.String("claimed_at").Nullable()
+		tb.String("claim_expires_at").Nullable()
+		tb.DateTime("enqueued_at").Nullable()
+	})
+	if err != nil {
+		t.Fatalf("create released-shape table: %v", err)
+	}
+	for _, row := range []releasedInboxRow{
+		{WorkflowID: "released-wf", NodeID: "node-a", Payload: `{"id":"pre-1","payload":"first"}`, EnqueuedAt: "2026-01-01 00:00:00"},
+		{WorkflowID: "released-wf", NodeID: "node-b", Payload: `{"id":"pre-2","payload":"second"}`, EnqueuedAt: "2026-01-01 00:00:01"},
+	} {
+		if dialect == "postgres" {
+			// EXCEPTION (neat capability gap, pending GOD/sweep ruling):
+			// neat's Create always emits RETURNING id on PostgreSQL, so a
+			// row cannot be inserted into a table without an `id` column.
+			// The released shape has none by definition, so this seed goes
+			// through the raw handle neat exposes via Database.DB().
+			rawDB, err := ndb.DB()
+			if err != nil {
+				t.Fatalf("acquire raw handle for pg seed: %v", err)
+			}
+			if _, err := rawDB.Exec(
+				`INSERT INTO node_inbox_messages (workflow_id, node_id, payload, enqueued_at) VALUES ($1, $2, $3, $4)`,
+				row.WorkflowID, row.NodeID, row.Payload, row.EnqueuedAt); err != nil {
+				t.Fatalf("seed released-shape row (pg exception): %v", err)
+			}
+			continue
+		}
+		if err := ndb.Query().Model(&releasedInboxRow{}).Omit("seq").Create(&row); err != nil {
+			t.Fatalf("seed released-shape row: %v (unwrap: %v)", err, errors.Unwrap(err))
+		}
 	}
 }
 
@@ -50,22 +93,11 @@ func TestReleasedShapeMigration(t *testing.T) {
 			sqlDB, dialect := openRawTestDatabase(t, kind)
 			defer func() { _ = sqlDB.Close() }()
 
-			if _, err := sqlDB.Exec("DROP TABLE IF EXISTS node_inbox_messages"); err != nil {
-				t.Fatalf("%s: drop table: %v", kind, err)
-			}
-			ddl, err := releasedShapeDDL(dialect)
+			ndb, err := neat.NewFromSQLDB(sqlDB, neatdb.WithDriver(contractsdb.Driver(dialect)))
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("%s: wrap sql.DB in neat: %v", kind, err)
 			}
-			if _, err := sqlDB.Exec(ddl); err != nil {
-				t.Fatalf("%s: create released-shape table: %v", kind, err)
-			}
-			insert := "INSERT INTO node_inbox_messages (workflow_id, node_id, payload, enqueued_at) VALUES " +
-				"('released-wf', 'node-a', '{\"id\":\"pre-1\",\"payload\":\"first\"}', '2026-01-01 00:00:00')," +
-				"('released-wf', 'node-b', '{\"id\":\"pre-2\",\"payload\":\"second\"}', '2026-01-01 00:00:01')"
-			if _, err := sqlDB.Exec(insert); err != nil {
-				t.Fatalf("%s: seed released-shape rows: %v", kind, err)
-			}
+			releasedShapeSetup(t, ndb, dialect)
 
 			store, err := noderunner.NewNeatInboxStore(sqlDB)
 			if err != nil {
@@ -75,10 +107,10 @@ func TestReleasedShapeMigration(t *testing.T) {
 
 			// The rename migration ran: `seq` must be gone, `sequence`
 			// must carry the preserved 1,2 ordering values.
-			if columnExists(t, sqlDB, dialect, "node_inbox_messages", "seq") {
+			if columnExists(t, ndb, "node_inbox_messages", "seq") {
 				t.Fatalf("%s: legacy seq column still present after migration", kind)
 			}
-			if !columnExists(t, sqlDB, dialect, "node_inbox_messages", "sequence") {
+			if !columnExists(t, ndb, "node_inbox_messages", "sequence") {
 				t.Fatalf("%s: sequence column missing after migration", kind)
 			}
 
@@ -119,36 +151,9 @@ func TestReleasedShapeMigration(t *testing.T) {
 	}
 }
 
-// columnExists reports whether the table carries the named column, via
-// the dialect's catalog.
-func columnExists(t *testing.T, db *sql.DB, dialect, table, column string) bool {
+// columnExists reports whether the table carries the named column via
+// neat's schema API — no raw catalog queries.
+func columnExists(t *testing.T, ndb *neatdb.Database, table, column string) bool {
 	t.Helper()
-	var query string
-	switch dialect {
-	case "postgres":
-		query = "SELECT COUNT(*) FROM information_schema.columns WHERE table_name =  AND column_name = "
-	case "mysql":
-		query = "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?"
-	default:
-		rows, err := db.Query("SELECT name FROM pragma_table_info(" + table + ")")
-		if err != nil {
-			t.Fatalf("pragma_table_info %s: %v", table, err)
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				t.Fatalf("scan pragma row: %v", err)
-			}
-			if name == column {
-				return true
-			}
-		}
-		return false
-	}
-	var count int
-	if err := db.QueryRow(query, table, column).Scan(&count); err != nil {
-		t.Fatalf("column lookup %s.%s on %s: %v", table, column, dialect, err)
-	}
-	return count > 0
+	return ndb.Schema().HasColumn(table, column)
 }

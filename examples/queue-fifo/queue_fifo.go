@@ -61,7 +61,7 @@ func queueFIFOWorkflow(dir string) nodestore.WorkflowInterface {
 		nodestore.NewNode("split-items", "split").SetData(map[string]interface{}{}),
 		// hold: true — deliveries enqueue but nothing drains until the
 		// gate is released. The dir backend stages each item as an
-		// inspectable {seq}-{msgid}.json file.
+		// inspectable {sequence}-{msgid}.json file.
 		nodestore.NewNode("queue-stage", "queue").SetData(map[string]interface{}{
 			"hold":    true,
 			"backend": "dir",

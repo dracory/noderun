@@ -217,7 +217,7 @@ func (b *durableInboxBackend) SetClaimant(runnerID string, ttl time.Duration) {
 }
 
 // AdmitStored implements storedItemAdmitter: the item re-enters the
-// queue carrying its surviving row seq so dequeue deletes that row.
+// queue carrying its surviving row sequence so dequeue deletes that row.
 // Requeued items bypass node inbox capacity and drop/block policy —
 // the restart drain admits every surviving row unconditionally, which
 // is acceptable (even desirable) since those items were already
