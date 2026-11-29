@@ -106,6 +106,19 @@ func debugNodeValues(engine *WorkflowEngine, workflowID, nodeID string) []string
 	return out
 }
 
+func waitForSignalCount(t *testing.T, store *nodestore.EntityCoordinationStore, key string, want int64, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if signal, ok, _ := store.Signal(context.Background(), key); ok && signal.Count == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	signal, ok, _ := store.Signal(context.Background(), key)
+	t.Fatalf("signal %q did not reach count %d: %+v ok=%v", key, want, signal, ok)
+}
+
 func waitForDebugNodeValues(engine *WorkflowEngine, workflowID, nodeID string, n int, timeout time.Duration) []string {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -142,7 +155,7 @@ func TestWaitNotifyFlowReleasesOnlyAtTargetCount(t *testing.T) {
 	}
 
 	injectNotify(t, engine, workflow.GetID(), "alpha")
-	time.Sleep(150 * time.Millisecond)
+	waitForSignalCount(t, store, "job-42", 1, 10*time.Second)
 	if got := debugNodeValues(engine, workflow.GetID(), "dbg"); len(got) != 0 {
 		t.Fatalf("first notify below target must not release, got %v", got)
 	}
@@ -212,7 +225,7 @@ func TestWaitNotifyRestartPreservesWaiterAndSignalCount(t *testing.T) {
 	}
 	injectText(t, engine1, workflow.GetID(), "injWait", "restart-safe")
 	injectNotify(t, engine1, workflow.GetID(), "before-restart")
-	time.Sleep(150 * time.Millisecond)
+	waitForSignalCount(t, store1, "job-42", 1, 10*time.Second)
 	signal, ok, err := store1.Signal(ctx, "job-42")
 	if err != nil || !ok || signal.Count != 1 {
 		t.Fatalf("pre-restart signal = %+v ok=%v err=%v", signal, ok, err)
@@ -270,7 +283,7 @@ func TestWaitNotifyTwoEnginesShareSQLStore(t *testing.T) {
 
 	injectText(t, engineA, waitWorkflow.GetID(), "injWait", "shared")
 	injectNotify(t, engineB, notifyWorkflow.GetID(), "runner-b-one")
-	time.Sleep(150 * time.Millisecond)
+	waitForSignalCount(t, storeA, "job-42", 1, 10*time.Second)
 	if got := debugNodeValues(engineA, waitWorkflow.GetID(), "dbg"); len(got) != 0 {
 		t.Fatalf("shared store released before target: %v", got)
 	}

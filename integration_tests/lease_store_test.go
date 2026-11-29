@@ -9,6 +9,7 @@ import (
 	"time"
 
 	noderunner "github.com/dracory/noderun"
+	"github.com/dracory/nodestore"
 )
 
 // TestLeaseStoreMultiDialect exercises the lease store's natural-key inserts,
