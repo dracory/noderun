@@ -36,6 +36,8 @@ github.com/dracory/dataobject v1.8.1 h1:SmueGjpWWKA+/prMONgt+i8qOkGy4+RzXwOUVQlw
 github.com/dracory/dataobject v1.8.1/go.mod h1:R6COTPNDPMBBsIKjBHE+M04K53VUYwzR8vln/FEKqzo=
 github.com/dracory/entitystore v1.24.0 h1:9xMoBRwuPH8prrCTfoucMXB6dYxuO7AOn22rjh9PNaE=
 github.com/dracory/entitystore v1.24.0/go.mod h1:/gd1Ar4ofrqROk21vMvEuM0I3uJsoLi54PSKICyhXxc=
+github.com/dracory/entitystore v1.26.0 h1:r+Y3WnsvQddft1pv+DRIPlNMlyN7StHQu8MTqyeBZZU=
+github.com/dracory/entitystore v1.26.0/go.mod h1:/gd1Ar4ofrqROk21vMvEuM0I3uJsoLi54PSKICyhXxc=
 github.com/dracory/llm v1.10.0 h1:k7jhSat3rchWi8rbo4NdVvQxZKIzsIzoHMsbEGCnblI=
 github.com/dracory/llm v1.10.0/go.mod h1:4o6jHPVlBCfhs8mUoZ42IEUrClL9l4883+pIT3VxzxE=
 github.com/dracory/neat v0.63.0 h1:nqb/iVLj82/bnD7pbhExk58nNd/509dcsMR1YYasojE=

@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/dracory/entitystore v1.24.0
+	github.com/dracory/entitystore v1.26.0
 	github.com/dracory/neat v0.63.0
 	github.com/dracory/nodebase v0.13.0
 	github.com/dracory/nodestore v0.6.0
