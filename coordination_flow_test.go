@@ -66,12 +66,12 @@ func coordinationWaitOnlyFlow(id string) nodestore.WorkflowInterface {
 	})
 }
 
-func configureCoordinationEngine(t *testing.T, engine *WorkflowEngine, db *sql.DB, store *NeatCoordinationStore) {
+func configureCoordinationEngine(t *testing.T, engine *WorkflowEngine, db *sql.DB, store *nodestore.EntityCoordinationStore) {
 	t.Helper()
 	engine.CoordinationStore = store
-	inbox, err := NewNeatInboxStore(db)
+	inbox, err := nodestore.NewEntityInboxStoreFromDB(db)
 	if err != nil {
-		t.Fatalf("NewNeatInboxStore: %v", err)
+		t.Fatalf("NewEntityInboxStoreFromDB: %v", err)
 	}
 	engine.DurableInboxStore = inbox
 }
@@ -118,7 +118,7 @@ func waitForDebugNodeValues(engine *WorkflowEngine, workflowID, nodeID string, n
 }
 
 func TestWaitNotifyFlowReleasesOnlyAtTargetCount(t *testing.T) {
-	store, db := neatCoordinationTestStore(t, true)
+	store, db := entityCoordinationTestStore(t, true)
 	workflow := coordinationFlow("wf-wait-notify", 0)
 	engine := NewWorkflowEngine()
 	configureCoordinationEngine(t, engine, db, store)
@@ -166,7 +166,7 @@ func TestWaitNotifyFlowReleasesOnlyAtTargetCount(t *testing.T) {
 }
 
 func TestWaitExpirationRoutesDistinctOutput(t *testing.T) {
-	store, db := neatCoordinationTestStore(t, true)
+	store, db := entityCoordinationTestStore(t, true)
 	workflow := coordinationFlow("wf-wait-expiry", 1)
 	engine := NewWorkflowEngine()
 	configureCoordinationEngine(t, engine, db, store)
@@ -185,18 +185,18 @@ func TestWaitExpirationRoutesDistinctOutput(t *testing.T) {
 	}
 }
 
-func openCoordinationTestDB(t *testing.T, path string) (*sql.DB, *NeatCoordinationStore) {
+func openCoordinationTestDB(t *testing.T, path string) (*sql.DB, *nodestore.EntityCoordinationStore) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := NewNeatCoordinationStore(db)
+	stores, err := nodestore.NewRunStoresFromDB(db)
 	if err != nil {
 		_ = db.Close()
-		t.Fatalf("NewNeatCoordinationStore: %v", err)
+		t.Fatalf("NewRunStoresFromDB: %v", err)
 	}
-	return db, store
+	return db, stores.Coordination
 }
 
 func TestWaitNotifyRestartPreservesWaiterAndSignalCount(t *testing.T) {
@@ -295,7 +295,7 @@ func (s *failingSaveDurableStore) SaveInboxItem(item *DurableInboxItem) error {
 }
 
 func TestEmitDurableReportsInboxPersistenceFailure(t *testing.T) {
-	coordinationStore, _ := neatCoordinationTestStore(t, true)
+	coordinationStore, _ := entityCoordinationTestStore(t, true)
 	workflow := coordinationFlow("wf-durable-emit-error", 0)
 	engine := NewWorkflowEngine()
 	engine.CoordinationStore = coordinationStore
@@ -314,7 +314,7 @@ func TestEmitDurableReportsInboxPersistenceFailure(t *testing.T) {
 }
 
 func TestWaitEmissionFailureRequeuesAndLaterReleases(t *testing.T) {
-	coordinationStore, _ := neatCoordinationTestStore(t, true)
+	coordinationStore, _ := entityCoordinationTestStore(t, true)
 	workflow := coordinationFlow("wf-wait-emit-retry", 0)
 	durable := &failingSaveDurableStore{FakeDurableStore: NewFakeDurableStore(), err: errors.New("forced downstream write failure")}
 	engine := NewWorkflowEngine()
@@ -387,4 +387,24 @@ func TestWaitEmissionFailureRequeuesAndLaterReleases(t *testing.T) {
 	if len(got) != 1 || got[0] != "retry-me" {
 		t.Fatalf("requeued waiter did not release after recovery: %v", got)
 	}
+}
+
+// entityCoordinationTestStore builds the coordination store on a fresh
+// temp SQLite database. shortClaimTTL shortens the ownership lease for
+// crash/reclaim tests.
+func entityCoordinationTestStore(t *testing.T, shortClaimTTL bool) (*nodestore.EntityCoordinationStore, *sql.DB) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(t.TempDir(), "coordination.db"))+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	stores, err := nodestore.NewRunStoresFromDB(db)
+	if err != nil {
+		t.Fatalf("NewRunStoresFromDB: %v", err)
+	}
+	if shortClaimTTL {
+		stores.Coordination.SetCoordinationClaimTTLForTest(2 * time.Second)
+	}
+	return stores.Coordination, db
 }

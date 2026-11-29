@@ -3,7 +3,6 @@ package noderunner
 import (
 	"context"
 	"fmt"
-	nodestore "github.com/dracory/nodestore"
 	"strings"
 	"sync"
 	"time"
@@ -63,18 +62,11 @@ import (
 //     response buys nothing.
 
 // DurableInboxItem is one persisted inbox row. ID is the row's identity —
-// a UUIDv7 string for the SQL store — assigned by the store on save and
-// used by every claim, ack and lookup. Sequence is the database-assigned
-// monotonically increasing ordering value: LoadInbox returns rows in
-// sequence order, which defines global dequeue order.
-type DurableInboxItem struct {
-	ID         string
-	WorkflowID string
-	NodeID     string
-	Sequence   int64
-	Payload    nodestore.MessageInterface
-	EnqueuedAt time.Time
-}
+// a UUIDv7 string — assigned by the store on save and used by every
+// claim, ack and lookup. Sequence is the enqueue ordering value
+// (seq_ms under entitystore): LoadInbox returns items in sequence
+// order, which defines global dequeue order. The type itself is
+// aliased to nodestore.RunInboxItem in durable_aliases.go.
 
 // DurableInboxStore is the persistence contract behind the durable
 // inbox backend. It lives in flowrunner (like LeaseStore) because the
@@ -181,6 +173,14 @@ type durableInboxBackend struct {
 	writeSetPending map[string]int
 	writeSetOwner   string
 	writeSetTTL     time.Duration
+}
+
+// InboxWriteSetStore is the optional DurableInboxStore extension used
+// by the engine to commit one slice's inbox writes atomically. The
+// InboxWriteSet contract itself is aliased to nodestore.RunInboxWriteSet
+// in durable_aliases.go (the implementation lives in nodestore).
+type InboxWriteSetStore interface {
+	BeginInboxWriteSet(ctx context.Context) (InboxWriteSet, error)
 }
 
 // NewDurableInboxBackend creates the backend plugged in via

@@ -142,12 +142,12 @@ func (n *writeSetCrashSinkNode) Execute(_ context.Context, input nodestore.Messa
 // The embedded store still performs every normal operation; only the first
 // write-set claim confirmation is intercepted.
 type writeSetCrashStore struct {
-	*noderunner.NeatInboxStore
+	*nodestore.EntityInboxStore
 	controller *writeSetCrashController
 }
 
 func (s *writeSetCrashStore) BeginInboxWriteSet(ctx context.Context) (noderunner.InboxWriteSet, error) {
-	writeSet, err := s.NeatInboxStore.BeginInboxWriteSet(ctx)
+	writeSet, err := s.EntityInboxStore.BeginInboxWriteSet(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +366,7 @@ func TestWriteSetCrashBeforeAckRecovery(t *testing.T) {
 				t.Fatalf("seed crash source row: %v", err)
 			}
 
-			crashStore := &writeSetCrashStore{NeatInboxStore: target.store, controller: controller}
+			crashStore := &writeSetCrashStore{EntityInboxStore: target.store, controller: controller}
 			first := bootWriteSetCrashEngine(t, target.workflow, crashStore, "writeset-crashed-runner", controller)
 			waitForCondition(t, 15*time.Second, "injected pre-ack write-set crash", func() bool {
 				select {

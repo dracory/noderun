@@ -33,11 +33,11 @@ func run() error {
 	defer func() { _ = db.Close() }()
 
 	engine := noderunner.NewWorkflowEngine()
-	inboxStore, err := noderunner.NewNeatInboxStore(db)
+	runStores, err := nodestore.NewRunStoresFromDB(db)
 	if err != nil {
 		return fmt.Errorf("inbox store: %w", err)
 	}
-	engine.DurableInboxStore = inboxStore
+	engine.DurableInboxStore = runStores.Inbox
 
 	// Run 1: deploy and let the inject land mid-flight inside the delay
 	// node's durable inbox — then stop before it can drain.

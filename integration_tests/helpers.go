@@ -26,7 +26,7 @@ type testDatabase struct {
 	name     string
 	dialect  string
 	sqlDB    *sql.DB
-	store    *noderunner.NeatInboxStore
+	store    *nodestore.EntityInboxStore
 	workflow string
 }
 
@@ -95,7 +95,7 @@ func openTestDatabase(t *testing.T, kind string) *testDatabase {
 
 	sqlDB, dialect := openRawTestDatabase(t, kind)
 
-	store, err := noderunner.NewNeatInboxStore(sqlDB)
+	store, err := nodestore.NewEntityInboxStoreFromDB(sqlDB)
 	if err != nil {
 		_ = sqlDB.Close()
 		t.Fatalf("create inbox store on %s: %v", kind, err)
@@ -436,7 +436,7 @@ func waitForInboxRowCount(db *sql.DB, dialect, workflowID string, want int, time
 var errSimulatedCrash = errors.New("simulated runner crash")
 
 type workerOptions struct {
-	store        *noderunner.NeatInboxStore
+	store        *nodestore.EntityInboxStore
 	workflowID   string
 	runnerID     string
 	claimTTL     time.Duration

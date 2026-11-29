@@ -36,16 +36,12 @@ func run() error {
 	defer func() { _ = db.Close() }()
 
 	engine := noderunner.NewWorkflowEngine()
-	coordinationStore, err := noderunner.NewNeatCoordinationStore(db)
+	runStores, err := nodestore.NewRunStoresFromDB(db)
 	if err != nil {
-		return fmt.Errorf("coordination store: %w", err)
+		return fmt.Errorf("run stores: %w", err)
 	}
-	engine.CoordinationStore = coordinationStore
-	inboxStore, err := noderunner.NewNeatInboxStore(db)
-	if err != nil {
-		return fmt.Errorf("inbox store: %w", err)
-	}
-	engine.DurableInboxStore = inboxStore
+	engine.CoordinationStore = runStores.Coordination
+	engine.DurableInboxStore = runStores.Inbox
 
 	workflow := waitNotifyWorkflow()
 	if _, err := engine.DeployWorkflow(context.Background(), workflow, nil); err != nil {

@@ -6,24 +6,14 @@ import (
 	"time"
 )
 
-// Lease represents a workflow execution lease held by a runner.
+// Lease represents a workflow execution lease held by a runner — the
+// type itself is aliased to nodestore.WorkflowLease in
+// durable_aliases.go under the storage-ownership move.
 // A workflow may run on at most one runner at a time; the lease is
 // renewed by heartbeat and can be taken over once it expires.
-type Lease struct {
-	WorkflowID string    `json:"workflow_id"`
-	RunnerID   string    `json:"runner_id"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	Generation int64     `json:"generation"`
-}
 
-// Runner describes an engine process registered in the shared store.
-type Runner struct {
-	RunnerID     string    `json:"runner_id"`
-	Hostname     string    `json:"hostname"`
-	Version      string    `json:"version"`
-	LastSeen     time.Time `json:"last_seen"`
-	RunningCount int       `json:"running_count"`
-}
+// Runner describes an engine process registered in the shared store —
+// aliased to nodestore.Runner in durable_aliases.go.
 
 // LeaseStore is the persistence contract the engine uses for
 // multi-runner lease coordination. It lives in flowrunner (not

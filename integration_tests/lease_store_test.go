@@ -20,7 +20,7 @@ func TestLeaseStoreMultiDialect(t *testing.T) {
 		kind := kind
 		t.Run(kind, func(t *testing.T) {
 			target := openTestDatabase(t, kind)
-			store, err := noderunner.NewNeatLeaseStore(target.sqlDB)
+			store, err := nodestore.NewEntityLeaseStoreFromDB(target.sqlDB)
 			if err != nil {
 				t.Fatalf("create lease store on %s: %v", kind, err)
 			}
