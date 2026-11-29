@@ -143,7 +143,7 @@ func seedInboxMessages(t *testing.T, target *testDatabase, total int, nodeIDs []
 		if err := target.store.SaveInboxItem(item); err != nil {
 			t.Fatalf("seed message %s: %v", id, err)
 		}
-		if item.Seq <= 0 {
+		if item.Sequence <= 0 {
 			t.Fatalf("seed message %s did not receive a positive sequence", id)
 		}
 	}
@@ -153,7 +153,7 @@ func seedInboxMessages(t *testing.T, target *testDatabase, total int, nodeIDs []
 type processingWindow struct {
 	token     int64
 	messageID string
-	seq       int64
+	sequence  int64
 	runnerID  string
 	start     time.Time
 	end       time.Time
@@ -176,7 +176,7 @@ func newProcessingLog() *processingLog {
 	}
 }
 
-func (l *processingLog) start(messageID string, seq int64, runnerID string) (int64, int64) {
+func (l *processingLog) start(messageID string, sequence int64, runnerID string) (int64, int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.nextToken++
@@ -184,7 +184,7 @@ func (l *processingLog) start(messageID string, seq int64, runnerID string) (int
 	window := &processingWindow{
 		token:     l.nextToken,
 		messageID: messageID,
-		seq:       seq,
+		sequence:  sequence,
 		runnerID:  runnerID,
 		start:     time.Now(),
 	}
@@ -347,7 +347,7 @@ func (l *processingLog) completedAfterCount(messageIDs []string, after time.Time
 
 type inboxRowState struct {
 	ID        string
-	Seq       int64
+	Sequence  int64
 	NodeID    string
 	Status    string
 	ClaimedBy string
@@ -358,13 +358,13 @@ type inboxRowState struct {
 // optionally filtered to one lifecycle status. The payload envelope is
 // decoded only for its message ID; no node execution state is inferred.
 func loadInboxRowStates(db *sql.DB, dialect, workflowID, status string) ([]inboxRowState, error) {
-	query := "SELECT id, seq, node_id, status, claimed_by, payload FROM node_inbox_messages WHERE workflow_id = " + placeholder(dialect, 1)
+	query := "SELECT id, sequence, node_id, status, claimed_by, payload FROM node_inbox_messages WHERE workflow_id = " + placeholder(dialect, 1)
 	args := []interface{}{workflowID}
 	if status != "" {
 		query += " AND status = " + placeholder(dialect, 2)
 		args = append(args, status)
 	}
-	query += " ORDER BY seq"
+	query += " ORDER BY sequence"
 
 	sqlRows, err := db.Query(query, args...)
 	if err != nil {
@@ -377,7 +377,7 @@ func loadInboxRowStates(db *sql.DB, dialect, workflowID, status string) ([]inbox
 		var row inboxRowState
 		var claimedBy sql.NullString
 		var payload string
-		if err := sqlRows.Scan(&row.ID, &row.Seq, &row.NodeID, &row.Status, &claimedBy, &payload); err != nil {
+		if err := sqlRows.Scan(&row.ID, &row.Sequence, &row.NodeID, &row.Status, &claimedBy, &payload); err != nil {
 			return nil, err
 		}
 		if claimedBy.Valid {
@@ -461,14 +461,14 @@ func claimWorker(options workerOptions) error {
 			}
 			claimed, err := options.store.ClaimInboxItem(options.workflowID, row.ID, options.runnerID, options.claimTTL)
 			if err != nil {
-				return fmt.Errorf("runner %s claim seq %d: %w", options.runnerID, row.Seq, err)
+				return fmt.Errorf("runner %s claim seq %d: %w", options.runnerID, row.Sequence, err)
 			}
 			if !claimed {
 				continue
 			}
 			progress = true
 			messageID := row.Payload.GetID()
-			token, started := options.log.start(messageID, row.Seq, options.runnerID)
+			token, started := options.log.start(messageID, row.Sequence, options.runnerID)
 
 			if options.crashAfter > 0 && started == options.crashAfter {
 				// This reproduces a crash after the application-side effect but
@@ -489,7 +489,7 @@ func claimWorker(options workerOptions) error {
 				return errSimulatedCrash
 			}
 			if err := options.store.DeleteInboxItem(options.workflowID, row.ID); err != nil {
-				return fmt.Errorf("runner %s ack seq %d: %w", options.runnerID, row.Seq, err)
+				return fmt.Errorf("runner %s ack seq %d: %w", options.runnerID, row.Sequence, err)
 			}
 			options.log.ack(token)
 		}

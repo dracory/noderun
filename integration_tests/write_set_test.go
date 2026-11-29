@@ -326,11 +326,11 @@ type claimState struct {
 	ClaimExpiresAt string
 }
 
-func readClaimState(db *sql.DB, dialect, workflowID string, seq int64) (claimState, error) {
-	query := "SELECT status, claimed_by, claimed_at, claim_expires_at FROM node_inbox_messages WHERE workflow_id = " + placeholder(dialect, 1) + " AND seq = " + placeholder(dialect, 2)
+func readClaimState(db *sql.DB, dialect, workflowID string, sequence int64) (claimState, error) {
+	query := "SELECT status, claimed_by, claimed_at, claim_expires_at FROM node_inbox_messages WHERE workflow_id = " + placeholder(dialect, 1) + " AND sequence = " + placeholder(dialect, 2)
 	var state claimState
 	var claimedBy, claimedAt, expires sql.NullString
-	err := db.QueryRow(query, workflowID, seq).Scan(&state.Status, &claimedBy, &claimedAt, &expires)
+	err := db.QueryRow(query, workflowID, sequence).Scan(&state.Status, &claimedBy, &claimedAt, &expires)
 	if err != nil {
 		return state, err
 	}
@@ -438,7 +438,7 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 			if err != nil || !claimed {
 				t.Fatalf("initial claim: claimed=%v err=%v", claimed, err)
 			}
-			before, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Seq)
+			before, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Sequence)
 			if err != nil {
 				t.Fatalf("read claim before write-set: %v", err)
 			}
@@ -454,7 +454,7 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 			if err != nil || !confirmed {
 				t.Fatalf("confirm claim in write-set: confirmed=%v err=%v", confirmed, err)
 			}
-			mid, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Seq)
+			mid, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Sequence)
 			if err == nil && mid != before {
 				// Reading outside the transaction must NOT observe the renewal.
 				t.Fatalf("uncommitted claim confirmation leaked outside transaction: before=%+v mid=%+v", before, mid)
@@ -470,7 +470,7 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 			if err := writeSet.Rollback(); err != nil {
 				t.Fatalf("rollback write-set: %v", err)
 			}
-			after, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Seq)
+			after, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Sequence)
 			if err != nil {
 				t.Fatalf("read claim after rollback: %v", err)
 			}
@@ -481,7 +481,7 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 			if err := target.store.ReleaseInboxClaim(target.workflow, item.ID, "runner-a"); err != nil {
 				t.Fatalf("release rollback compensation: %v", err)
 			}
-			released, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Seq)
+			released, err := readClaimState(target.sqlDB, target.dialect, target.workflow, item.Sequence)
 			if err != nil {
 				t.Fatalf("read released claim: %v", err)
 			}
@@ -492,7 +492,7 @@ func TestWriteSetRollbackRestoresClaimUpdate(t *testing.T) {
 			if err != nil || !claimed {
 				t.Fatalf("runner-b immediate reclaim after release: claimed=%v err=%v", claimed, err)
 			}
-			t.Logf("write-set rollback %s: confirmation rolled back byte-for-byte; release reopened seq=%d immediately", kind, item.Seq)
+			t.Logf("write-set rollback %s: confirmation rolled back byte-for-byte; release reopened seq=%d immediately", kind, item.Sequence)
 		})
 	}
 }
@@ -612,7 +612,7 @@ func TestWriteSetPipelinedNextClaim(t *testing.T) {
 			if err != nil {
 				t.Fatalf("load rows after pipelined commit: %v", err)
 			}
-			if len(rows) != 1 || rows[0].Seq != next.Seq {
+			if len(rows) != 1 || rows[0].Sequence != next.Sequence {
 				t.Fatalf("wrong rows after pipelined commit: %+v", rows)
 			}
 			if rows[0].Status != "claimed" || rows[0].ClaimedBy != "runner-a" {

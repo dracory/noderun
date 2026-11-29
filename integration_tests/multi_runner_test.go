@@ -262,7 +262,7 @@ func arrangeClaimMatrix(t *testing.T, target *testDatabase, runnerIDs, nodeIDs [
 			var selected *inboxRowState
 			for i := range pendingRows {
 				row := &pendingRows[i]
-				if row.NodeID == nodeID && !used[row.Seq] {
+				if row.NodeID == nodeID && !used[row.Sequence] {
 					selected = row
 					break
 				}
@@ -272,12 +272,12 @@ func arrangeClaimMatrix(t *testing.T, target *testDatabase, runnerIDs, nodeIDs [
 			}
 			claimed, err := target.store.ClaimInboxItem(target.workflow, selected.ID, runnerID, freezeClaimTTL)
 			if err != nil {
-				t.Fatalf("arrange claim seq %d for runner %s node %s: %v", selected.Seq, runnerID, nodeID, err)
+				t.Fatalf("arrange claim seq %d for runner %s node %s: %v", selected.Sequence, runnerID, nodeID, err)
 			}
 			if !claimed {
-				t.Fatalf("arrange claim seq %d for runner %s node %s was not accepted", selected.Seq, runnerID, nodeID)
+				t.Fatalf("arrange claim seq %d for runner %s node %s was not accepted", selected.Sequence, runnerID, nodeID)
 			}
-			used[selected.Seq] = true
+			used[selected.Sequence] = true
 			arrangedClaims++
 		}
 	}
@@ -356,7 +356,7 @@ func runFreezeAndResumeLeg(t *testing.T, kind string, run int) {
 	crashMessageSet := map[string]bool{}
 	for _, row := range claimedRows {
 		if row.MessageID == "" {
-			t.Fatalf("claimed row seq %d has no decodable message ID", row.Seq)
+			t.Fatalf("claimed row seq %d has no decodable message ID", row.Sequence)
 		}
 		crashMessageIDs = append(crashMessageIDs, row.MessageID)
 		crashMessageSet[row.MessageID] = true
