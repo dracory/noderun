@@ -27,6 +27,16 @@ var journalAggregatingNodeTypes = map[string]bool{
 	"group":     true,
 }
 
+// journalStagingNodeTypes are node types whose Execute stages the consumed
+// traveller into their own dedicated drainer and returns nil. The consumed
+// input is held, not completed: the queue/checkpoint's own SaveInboxItem has
+// already re-queued the same traveller entity at the staging node, so the
+// generic slice ack must not clear it.
+var journalStagingNodeTypes = map[string]bool{
+	"queue":      true,
+	"checkpoint": true,
+}
+
 // deriveIdentityRule is the pure engine-owned identity decision, kept
 // separate so the rules are table-testable.
 func deriveIdentityRule(inputs, outputs int) string {

@@ -1600,6 +1600,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 	type dispatchOutcome struct {
 		stop        bool
 		skipPostAck bool
+		held        bool
 	}
 
 	// dispatchItem runs one queued item to completion: node lookup,
@@ -1778,15 +1779,22 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				journalSlice.Parked = parkedForSlice
 			} else if runErr == nil && quotaErr == nil && !fanoutFailed {
 				// Zero output: the input is consumed — or parked for a
-				// later join when the node type aggregates inputs.
+				// later join when the node type aggregates inputs, or held
+				// when the node type staged it into its own drainer.
 				if journalAggregatingNodeTypes[node.GetType()] {
 					journalSlice.InputParked = true
 					travel.park(node.GetID(), node.GetType(), inputID)
+				} else if journalStagingNodeTypes[node.GetType()] {
+					journalSlice.InputHeld = true
 				}
 			}
 		}
 
 		outcome := dispatchOutcome{stop: quotaErr != nil}
+		// A held input was re-staged at the queue/checkpoint node by the
+		// node's own durable write; neither the write-set ack nor the
+		// legacy post-dispatch ack may retire its queue row.
+		outcome.held = journalSlice != nil && journalSlice.InputHeld
 		if writeSetActive {
 			// The transaction either acks the row or leaves it recoverable; in
 			// both cases the legacy post-dispatch autocommit ack must not run.
@@ -1820,7 +1828,18 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				}
 				e.journalReleased(travel, workflowID, in, node.GetID(), "journal write failed")
 				requeueConsumed()
-			} else if err := writeSet.CommitWriteSet(item.ID, item.Sequence); err != nil {
+			} else if err := func() error {
+				// A held input was re-staged at the queue/checkpoint node by
+				// the node's own durable write: its queue fields are already
+				// pending there. Running the generic claim confirm + ack
+				// would report a lost claim or complete the staged row, so
+				// the commit skips the consumed-row ack and only flushes the
+				// journal slice + pipelined next-claim.
+				if journalSlice != nil && journalSlice.InputHeld {
+					return writeSet.CommitWriteSet("", item.Sequence)
+				}
+				return writeSet.CommitWriteSet(item.ID, item.Sequence)
+			}(); err != nil {
 				commitErr := fmt.Errorf("inbox write-set commit failed: %w", err)
 				report.record(commitErr)
 				e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", commitErr.Error())
@@ -1892,7 +1911,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		// without write-set transactions. Transactional backends already
 		// acked inside the slice commit; write failures suppress this fallback
 		// so a consumed row is never deleted without its downstream write-set.
-		if item.ID != "" && !outcome.skipPostAck {
+		if item.ID != "" && !outcome.skipPostAck && !outcome.held {
 			if err := inboxes.ack(item.ID); err != nil {
 				e.EmitEvent(workflowID, item.NodeID, "", "error", fmt.Sprintf("inbox ack failed: %v", err))
 			}

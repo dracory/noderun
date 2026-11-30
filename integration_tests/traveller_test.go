@@ -606,3 +606,188 @@ func TestTravellerMidSliceFailureAtomicity(t *testing.T) {
 		})
 	}
 }
+
+// dumpWorkflowEvents logs the engine's workflow event journal — the
+// first diagnostic when a traveller slice vanishes.
+func dumpWorkflowEvents(t *testing.T, engine *noderunner.WorkflowEngine, workflowID string) {
+	t.Helper()
+	_, _, events, _ := engine.GetWorkflowSnapshot(workflowID, 0)
+	for _, ev := range events {
+		t.Logf("event %s %s %s: %s", ev.Level, ev.NodeID, ev.NodeName, ev.Message)
+	}
+}
+
+// waitForTravellerRowState polls until exactly one traveller queue row sits
+// at the given node with the given normalized status ("" = any).
+func waitForTravellerRowState(t *testing.T, target *testDatabase, nodeID, status string, timeout time.Duration) inboxRowState {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		rows, err := loadTravellerRowStates(target, status)
+		if err != nil {
+			t.Fatalf("load traveller rows: %v", err)
+		}
+		if len(rows) == 1 && rows[0].NodeID == nodeID {
+			return rows[0]
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	rows, _ := loadTravellerRowStates(target, status)
+	t.Fatalf("no traveller row at node %q with status %q within %s (rows=%v)", nodeID, status, timeout, rows)
+	return inboxRowState{}
+}
+
+// heldQueueHandle resolves the concrete *noderunner.Queue behind the
+// executor-facing QueueContract so the test can drive the inspection
+// surface (Count/SetHold/Items).
+func heldQueueHandle(t *testing.T, engine *noderunner.WorkflowEngine, node nodestore.NodeInterface) *noderunner.Queue {
+	t.Helper()
+	contract, err := engine.EnsureQueue(node, false, nil)
+	if err != nil {
+		t.Fatalf("ensure queue: %v", err)
+	}
+	q, ok := contract.(*noderunner.Queue)
+	if !ok {
+		t.Fatalf("queue contract is %T, want *noderunner.Queue", contract)
+	}
+	return q
+}
+
+func waitForQueueCount(t *testing.T, q *noderunner.Queue, want int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if q.Count() == want {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("queue count = %d, want %d within %s", q.Count(), want, timeout)
+}
+
+// TestTravellerHeldQueueStaysDurable is the restart-safe held-queue
+// regression required by the Phase-2 review: a queue node's staged
+// traveller must remain a queued authoritative row at the staging node
+// until its own drainer releases it — the generic slice ack must not
+// clear it, a restart must re-adopt it, and release must relocate it
+// without deleting the already-moved downstream row.
+func TestTravellerHeldQueueStaysDurable(t *testing.T) {
+	for _, kind := range databaseKinds {
+		kind := kind
+		t.Run(kind, func(t *testing.T) {
+			target := openTestDatabase(t, kind)
+			target.store.SetTravellerExecution(true)
+			seen := &sync.Map{}
+			hits := &atomic.Int64{}
+
+			engine := noderunner.NewWorkflowEngine()
+			engine.RunnerID = "traveller-held-" + kind
+			engine.DurableInboxStore = target.store
+			engine.SetTravellerExecution(true)
+			registerTravellerRecorder(t, engine, "traveller-rec", seen, hits)
+
+			queueNode := nodestore.NewNode("q", "queue").SetData(map[string]interface{}{"hold": true})
+			workflow := nodestore.NewWorkflow(target.workflow).
+				SetID(target.workflow).
+				SetNodes([]nodestore.NodeInterface{
+					nodestore.NewNode("src", "junction").SetData(map[string]interface{}{}),
+					queueNode,
+					nodestore.NewNode("rec", "traveller-rec").SetData(map[string]interface{}{}),
+				}).
+				SetEdges([]nodestore.EdgeInterface{
+					nodestore.NewEdge("e1", "src", "q"),
+					nodestore.NewEdge("e2", "q", "rec"),
+				})
+			if _, err := engine.DeployWorkflow(context.Background(), workflow, nil); err != nil {
+				t.Fatalf("deploy: %v", err)
+			}
+			defer func() { _ = engine.StopWorkflow(target.workflow) }()
+			defer dumpWorkflowEvents(t, engine, target.workflow)
+
+			payload := "held-" + kind
+			engine.ExecuteDownstream(context.Background(), target.workflow, "src", workflow,
+				nodestore.NewMessage().SetPayload(payload), nil)
+
+			// The consumed traveller must remain a queued authoritative
+			// row at the staging node — the generic slice ack must not
+			// clear queue_status or mark the instance completed.
+			row := waitForTravellerRowState(t, target, "q", "pending", 20*time.Second)
+			attrs, err := entityAttributesMap(target, row.ID)
+			if err != nil {
+				t.Fatalf("read held traveller attrs: %v", err)
+			}
+			if attrs["state"] != "queued" {
+				t.Fatalf("held traveller state = %q, want queued", attrs["state"])
+			}
+			if attrs["queue_payload"] == "" {
+				t.Fatal("held traveller lost its delivery envelope")
+			}
+			// The generic inbox loader still sees the row as claimable —
+			// the queue's own recovery depends on that visibility.
+			inboxRows, err := target.store.LoadInbox(target.workflow)
+			if err != nil {
+				t.Fatalf("LoadInbox: %v", err)
+			}
+			if len(inboxRows) != 1 || inboxRows[0].NodeID != "q" {
+				t.Fatalf("LoadInbox rows = %+v, want exactly the staged row at q", inboxRows)
+			}
+
+			// Restart: stop + redeploy must re-arm the drainer and re-adopt
+			// the same durable row — memory-only staging would lose it.
+			if err := engine.StopWorkflow(target.workflow); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+			if _, err := engine.DeployWorkflow(context.Background(), workflow, nil); err != nil {
+				t.Fatalf("redeploy: %v", err)
+			}
+			q := heldQueueHandle(t, engine, queueNode)
+			waitForQueueCount(t, q, 1, 20*time.Second)
+			if got := waitForTravellerRowState(t, target, "q", "pending", 5*time.Second).ID; got != row.ID {
+				t.Fatalf("staged traveller row changed identity across restart: %s -> %s", row.ID, got)
+			}
+			if n := q.Count(); n != 1 {
+				t.Fatalf("queue depth after restart = %d, want 1 (idempotent re-staging, no duplicate)", n)
+			}
+
+			// Release: the drainer delivers downstream; the node-scoped ack
+			// must not delete the already-relocated downstream row.
+			q.SetHold(false)
+			deadline := time.Now().Add(20 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, ok := seen.Load(payload); ok {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			if _, ok := seen.Load(payload); !ok {
+				t.Fatalf("released message %q never reached the sink", payload)
+			}
+			waitForQueueDrain(t, target, 20*time.Second)
+			if got := hits.Load(); got != 1 {
+				t.Fatalf("recorder executions = %d, want 1 (no duplicate delivery)", got)
+			}
+
+			// One logical instance carried the whole path; the final state is
+			// terminal with delivery fields cleared — the row was relocated,
+			// not deleted while already downstream.
+			entities, err := target.entityStore.EntityListByAttribute(context.Background(), journalInstanceType, "workflow_id", target.workflow)
+			if err != nil {
+				t.Fatalf("list travellers: %v", err)
+			}
+			if len(entities) != 1 {
+				t.Fatalf("traveller instances = %d, want 1", len(entities))
+			}
+			final, err := entityAttributesMap(target, entities[0].ID())
+			if err != nil {
+				t.Fatalf("read final attrs: %v", err)
+			}
+			if final["state"] != "completed" {
+				t.Fatalf("final traveller state = %q, want completed", final["state"])
+			}
+			if final[travellerQueueStatusAttr] != "" || final["queue_payload"] != "" {
+				t.Fatalf("queue fields not cleared after release+drain: %v", final)
+			}
+			t.Logf("held-queue %s: staged durably at q, re-adopted after restart, released to rec, instances=1 state=completed", kind)
+		})
+	}
+}

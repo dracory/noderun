@@ -522,6 +522,30 @@ func (q *Queue) persistAndStage(p nodestore.MessageInterface) error {
 		entry.enqueuedAt = stored.EnqueuedAt
 	}
 	q.mu.Lock()
+	// Traveller execution re-stages the same authoritative row when a later
+	// traversal re-delivers a staged traveller to the queue: the entity is
+	// idempotently re-queued, but a second in-memory entry would drain it
+	// twice. Dedupe by row identity — legacy rows always get fresh IDs so
+	// this is a no-op there.
+	if entry.id != "" {
+		for i := range q.entries {
+			if q.entries[i].id == entry.id {
+				q.entries[i].sequence = entry.sequence
+				q.entries[i].payload = entry.payload
+				q.mu.Unlock()
+				q.signal()
+				return nil
+			}
+		}
+		for i := range q.blocked {
+			if q.blocked[i].id == entry.id {
+				q.blocked[i].payload = entry.payload
+				q.mu.Unlock()
+				q.signal()
+				return nil
+			}
+		}
+	}
 	q.entries = append(q.entries, entry)
 	q.mu.Unlock()
 	q.signal()
