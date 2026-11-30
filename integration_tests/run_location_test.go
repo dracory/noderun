@@ -255,6 +255,116 @@ func TestRunLocationHeldAcrossRestart(t *testing.T) {
 	}
 }
 
+// TestRunLocationStagingSurface proves the operator seam respects the
+// staging-surface vocabulary: a released row aimed at a queue,
+// checkpoint, or the built-in problem queue is NOT admitted into live
+// traversal memory by the engine — each surface's own owner adopts it.
+// Operators move durable work to the surface; they never bypass it.
+func TestRunLocationStagingSurface(t *testing.T) {
+	for _, kind := range databaseKinds {
+		kind := kind
+		t.Run(kind, func(t *testing.T) {
+			target := openTestDatabase(t, kind)
+			seen := &sync.Map{}
+			hits := &atomic.Int64{}
+			engine := noderunner.NewWorkflowEngine()
+			engine.RunnerID = "runloc-stage-" + kind
+			engine.DurableInboxStore = target.store
+			registerTravellerRecorder(t, engine, "traveller-rec", seen, hits)
+			workflow := deployLocationFlow(t, target, engine,
+				// A held queue: adopted rows accumulate in the queue's
+				// own buffer instead of flowing downstream.
+				nodestore.NewNode("q", "queue").SetData(map[string]interface{}{"hold": true}),
+				nodestore.NewNode("cp", "checkpoint").SetData(map[string]interface{}{}))
+			ctx := context.Background()
+
+			mustHold := func(id string) {
+				if _, err := engine.ApplyRunLocationOperation(ctx, noderunner.RunLocationOperationRequest{
+					WorkflowID: target.workflow, ItemID: id,
+					Operation: noderunner.RunLocationOperationHold, Operator: "tester",
+				}); err != nil {
+					t.Fatalf("hold %s: %v", id, err)
+				}
+			}
+			mustRelease := func(id string) {
+				if _, err := engine.ApplyRunLocationOperation(ctx, noderunner.RunLocationOperationRequest{
+					WorkflowID: target.workflow, ItemID: id,
+					Operation: noderunner.RunLocationOperationRelease, Operator: "tester",
+				}); err != nil {
+					t.Fatalf("release %s: %v", id, err)
+				}
+			}
+
+			// Queue surface: a live release is skipped by the engine's
+			// admission (the queue owner adopts via its own arm) — the
+			// row stays a durable pending location, never delivered.
+			qRow := seedLocationRow(t, target, "q", "stage-queue-"+kind)
+			mustHold(qRow.ID)
+			mustRelease(qRow.ID)
+			time.Sleep(400 * time.Millisecond)
+			if _, ok := seen.Load("stage-queue-" + kind); ok {
+				t.Fatal("queue-targeted row bypassed the queue and delivered")
+			}
+			loc, _ := engine.RunLocation(ctx, target.workflow, qRow.ID)
+			if loc == nil || loc.Status != "pending" {
+				t.Fatalf("queue-targeted row must stay durable pending: %#v", loc)
+			}
+
+			// Checkpoint surface: same durable-staging contract.
+			cpRow := seedLocationRow(t, target, "cp", "stage-cp-"+kind)
+			mustHold(cpRow.ID)
+			mustRelease(cpRow.ID)
+			time.Sleep(300 * time.Millisecond)
+			if _, ok := seen.Load("stage-cp-" + kind); ok {
+				t.Fatal("checkpoint-targeted row bypassed the checkpoint and delivered")
+			}
+			if loc, _ := engine.RunLocation(ctx, target.workflow, cpRow.ID); loc == nil {
+				t.Fatal("checkpoint-targeted row vanished instead of staging")
+			}
+
+			// Problem-queue surface: released row stays parked at the
+			// system queue — the engine must not route it anywhere.
+			pqRow := seedLocationRow(t, target, noderunner.ProblemQueueAutoNodeID, "stage-pq-"+kind)
+			mustHold(pqRow.ID)
+			mustRelease(pqRow.ID)
+			time.Sleep(300 * time.Millisecond)
+			if _, ok := seen.Load("stage-pq-" + kind); ok {
+				t.Fatal("problem-queue row was delivered to a node")
+			}
+			if loc, _ := engine.RunLocation(ctx, target.workflow, pqRow.ID); loc == nil || loc.NodeID != noderunner.ProblemQueueAutoNodeID {
+				t.Fatalf("problem-queue row moved or vanished: %#v", loc)
+			}
+
+			// Adoption happens at the surface owner's arm: after a
+			// stop/redeploy the queue's arm recovers the durable row
+			// into its own held buffer — visible to operators, still
+			// never delivered downstream.
+			_ = engine.StopWorkflow(target.workflow)
+			if _, err := engine.DeployWorkflow(ctx, workflow, nil); err != nil {
+				t.Fatalf("redeploy: %v", err)
+			}
+			defer func() { _ = engine.StopWorkflow(target.workflow) }()
+			deadline := time.Now().Add(10 * time.Second)
+			var qCount int
+			for time.Now().Before(deadline) {
+				if h, ok := engine.QueueHandle(target.workflow, "q"); ok {
+					if qCount = h.Count(); qCount == 1 {
+						break
+					}
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			if qCount != 1 {
+				t.Fatalf("queue arm did not adopt the durable row (count %d)", qCount)
+			}
+			time.Sleep(200 * time.Millisecond)
+			if _, ok := seen.Load("stage-queue-" + kind); ok {
+				t.Fatal("held queue delivered an adopted row downstream")
+			}
+		})
+	}
+}
+
 // TestRunLocationReleaseWhilePaused proves pause gates operator admission:
 // a released row is tracked in the durable pause backlog and only flows on
 // resume.
