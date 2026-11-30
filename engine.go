@@ -164,6 +164,10 @@ type WorkflowEngine struct {
 	// a journal-capable DurableInboxStore (NeatInboxStore).
 	// Wired in main by the consuming application.
 	TravelJournal JournalOptions
+	// travellerExecution is the approved Phase-2 cutover flag. Off keeps
+	// noderun_inbox_item entities authoritative; on makes new dispatches
+	// write journal-instance queue rows while legacy rows continue to drain.
+	travellerExecution atomic.Bool
 	// travelJournalSweepAt throttles the retention sweep to at most
 	// once per hour per engine (unix nanos).
 	travelJournalSweepAt atomic.Int64
@@ -1568,7 +1572,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 			// With the journal on, every persisted hop needs a stable
 			// envelope ID plus a logical traveller-instance ID before the
 			// arrive row is written.
-			if travel.enabled() {
+			if travel.active() {
 				if p.GetID() == "" {
 					p.SetID(nodebase.GenerateID())
 				}
@@ -1633,7 +1637,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 			in.SetID(nodebase.GenerateID())
 		}
 		inputTravelID := ""
-		if travel.enabled() {
+		if travel.active() {
 			inputTravelID = travellerInstanceID(in)
 		}
 		out, runErr := e.runNode(ctx, workflowID, node, executor, in)
@@ -1706,7 +1710,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 			}
 
 			identityRule := ""
-			if travel.enabled() {
+			if travel.active() {
 				parkedForSlice = travel.peekParked(node.GetID())
 				selectedEdges := 0
 				for _, edge := range outEdges[node.GetID()] {
@@ -1726,14 +1730,14 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				}
 				for _, o := range outs {
 					clone := nodebase.ClonePayload(o)
-					if travel.enabled() {
+					if travel.active() {
 						stampChildTraveller(clone, identityRule, inputTravelID)
 					}
 					if err := offer(edge.GetTarget(), clone); err != nil {
 						fanoutFailed = true
 						break
 					}
-					if travel.enabled() && (lastOffer == nil || lastOffer.dropped == nil) {
+					if travel.active() && (lastOffer == nil || lastOffer.dropped == nil) {
 						emitted = append(emitted, journalEmitted{
 							ToNodeID:   edge.GetTarget(),
 							Port:       edgePort(edge),
@@ -1753,7 +1757,7 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		// emission, parked join inputs and the outcome. Built before the
 		// commit so RecordJournalSlice lands inside the write-set.
 		var journalSlice *JournalSlice
-		if travel.enabled() && item.ID != "" {
+		if travel.active() && item.ID != "" {
 			inputID := inputTravelID
 			journalSlice = &JournalSlice{
 				WorkflowID:   workflowID,

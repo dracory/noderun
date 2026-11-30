@@ -33,14 +33,23 @@ import (
 // fail that many transactions before allowing retries to succeed.
 type failNthInboxCreateStore struct {
 	entitystore.StoreInterface
+	entityType           string
 	n                    int
 	failuresRemaining    int64
 	failEveryTransaction bool
 }
 
 func newFailNthInboxCreateStore(base entitystore.StoreInterface, n int, failures int) *failNthInboxCreateStore {
+	return newFailNthEntityCreateStore(base, "noderun_inbox_item", n, failures)
+}
+
+// newFailNthEntityCreateStore fails the n-th EntityCreate of entityType per
+// transaction — traveller slices never write noderun_inbox_item entities,
+// so their flush failures must target the journal-instance type instead.
+func newFailNthEntityCreateStore(base entitystore.StoreInterface, entityType string, n int, failures int) *failNthInboxCreateStore {
 	return &failNthInboxCreateStore{
 		StoreInterface:       base,
+		entityType:           entityType,
 		n:                    n,
 		failuresRemaining:    int64(failures),
 		failEveryTransaction: failures < 0,
@@ -75,7 +84,7 @@ type failNthInboxCreateTx struct {
 }
 
 func (s *failNthInboxCreateTx) EntityCreate(ctx context.Context, entity entitystore.EntityInterface) error {
-	if entity != nil && entity.GetType() == "noderun_inbox_item" {
+	if entity != nil && entity.GetType() == s.owner.entityType {
 		s.inboxCreates++
 		if s.inboxCreates == s.owner.n && s.owner.shouldFail() {
 			return errors.New("injected flush-time inbox entity create failure")

@@ -189,6 +189,25 @@ func (e *WorkflowEngine) BuildQueueStore(backend, dir, nodeID string, nodeData m
 	}
 }
 
+// nodeScopedInboxDeleter is the optional DurableInboxStore extension for
+// queue/checkpoint drains. On the traveller path one entity is both the
+// queue row and the journal instance: releasing it moves the entity to
+// the downstream location inside the same transaction, so a release-time
+// ack must only delete the row still located at this node — never the
+// already-moved downstream queue position.
+type nodeScopedInboxDeleter interface {
+	DeleteInboxItemAtNode(workflowID, nodeID, id string) error
+}
+
+// deleteStoreRow removes this queue's persisted row, preferring the
+// node-scoped ack when the store supports it.
+func (q *Queue) deleteStoreRow(store DurableInboxStore, id string) error {
+	if scoped, ok := store.(nodeScopedInboxDeleter); ok {
+		return scoped.DeleteInboxItemAtNode(q.workflowID, q.node.GetID(), id)
+	}
+	return store.DeleteInboxItem(q.workflowID, id)
+}
+
 // queueStore returns the resolved persistence backend (or its sticky
 // construction error).
 func (q *Queue) queueStore() (DurableInboxStore, error) {
@@ -373,7 +392,7 @@ func (q *Queue) drainOne(_ context.Context) bool {
 	if entry.id != "" {
 		store, err := q.queueStore()
 		if err == nil {
-			err = store.DeleteInboxItem(q.workflowID, entry.id)
+			err = q.deleteStoreRow(store, entry.id)
 		}
 		if err != nil {
 			q.engine.EmitEvent(q.workflowID, q.node.GetID(), nodebase.NodeName(q.node), "error",
@@ -451,7 +470,7 @@ func (q *Queue) Enqueue(p nodestore.MessageInterface) error {
 		q.mu.Unlock()
 		if evicted.id != "" {
 			if store, err := q.queueStore(); err == nil {
-				_ = store.DeleteInboxItem(q.workflowID, evicted.id)
+				_ = q.deleteStoreRow(store, evicted.id)
 			}
 		}
 		q.engine.EmitEvent(q.workflowID, q.node.GetID(), nodebase.NodeName(q.node), "warn",
@@ -571,7 +590,7 @@ func (q *Queue) DeleteItem(sequence int64) error {
 		if err != nil {
 			return fmt.Errorf("failed to delete queue row: %w", err)
 		}
-		if err := store.DeleteInboxItem(q.workflowID, removed.id); err != nil {
+		if err := q.deleteStoreRow(store, removed.id); err != nil {
 			return fmt.Errorf("failed to delete queue row: %w", err)
 		}
 	}
@@ -703,7 +722,7 @@ func (q *Queue) ReleaseItem(sequence int64, route string, approvedBy string) err
 	if entry.id != "" {
 		store, err := q.queueStore()
 		if err == nil {
-			err = store.DeleteInboxItem(q.workflowID, entry.id)
+			err = q.deleteStoreRow(store, entry.id)
 		}
 		if err != nil {
 			return fmt.Errorf("failed to delete queue row: %w", err)

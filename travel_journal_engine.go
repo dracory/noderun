@@ -65,6 +65,22 @@ func (j *journalRuntime) enabled() bool {
 	return j != nil && j.opts.Enabled
 }
 
+// traveller reports whether this traversal's store view executes the
+// Phase-2 authoritative location path: traveller journal-instance
+// entities are the queue rows.
+func (j *journalRuntime) traveller() bool {
+	return j != nil && j.store != nil && j.store.TravellerExecution()
+}
+
+// active reports whether the traveller machinery must run for this
+// traversal — observability journal enabled OR authoritative location
+// execution. Identity stamping, slice facts and parked-input tracking
+// are required for correctness on the traveller path, not only for
+// observability.
+func (j *journalRuntime) active() bool {
+	return j.enabled() || j.traveller()
+}
+
 const journalMaxParked = 256
 
 // travellerInstanceID returns the logical journal identity for a payload. A
@@ -264,8 +280,11 @@ func (e *WorkflowEngine) newJournalRuntime(workflow nodestore.WorkflowInterface)
 	}
 	opts := e.journalOptionsFor(workflow)
 	store := configurator.WithJournalOptions(opts)
+	if e.travellerExecution.Load() {
+		store = store.WithTravellerExecution()
+	}
 	runtime := &journalRuntime{engine: e, workflowID: workflow.GetID(), opts: opts, store: store}
-	if opts.Enabled {
+	if opts.Enabled || store.TravellerExecution() {
 		runtime.restoreParked(context.Background())
 	}
 	if !opts.Enabled {
@@ -284,6 +303,26 @@ func (e *WorkflowEngine) newJournalRuntime(workflow nodestore.WorkflowInterface)
 	return runtime
 }
 
+// SetTravellerExecution flips the Phase-2 authoritative-location switch.
+// The engine flag defaults OFF: false keeps noderun_inbox_item entities as
+// the authoritative queue rows. True makes the durable store write new
+// dispatches as journal-instance traveller rows while legacy inbox rows
+// written before the flip keep draining through the same claim contract
+// (flag-switched hard cutover with in-flight drain, GOD ruling 2026-11-29).
+// The flag only takes effect when DurableInboxStore is the entitystore-
+// backed EntityInboxStore.
+func (e *WorkflowEngine) SetTravellerExecution(enabled bool) {
+	e.travellerExecution.Store(enabled)
+	if store, exact := e.DurableInboxStore.(*nodestore.EntityInboxStore); exact && store != nil {
+		store.SetTravellerExecution(enabled)
+	}
+}
+
+// TravellerExecution reports the engine-level Phase-2 cutover flag.
+func (e *WorkflowEngine) TravellerExecution() bool {
+	return e.travellerExecution.Load()
+}
+
 // recordJournalSlice hands the assembled slice facts to the write-set.
 func (e *WorkflowEngine) recordJournalSlice(writeSet sliceWriteSetController, slice *JournalSlice) error {
 	if writeSet == nil || slice == nil {
@@ -295,7 +334,7 @@ func (e *WorkflowEngine) recordJournalSlice(writeSet sliceWriteSetController, sl
 // journalReleased appends an autocommit released event after the slice
 // claim was reopened. Failures are logged, never fatal.
 func (e *WorkflowEngine) journalReleased(travel *journalRuntime, workflowID string, in nodestore.MessageInterface, nodeID, reason string) {
-	if !travel.enabled() || in == nil || in.GetID() == "" {
+	if !travel.active() || in == nil || in.GetID() == "" {
 		return
 	}
 	if err := travel.store.JournalReleased(workflowID, travellerInstanceID(in), nodeID, e.runnerID(), reason); err != nil {
