@@ -56,6 +56,8 @@ github.com/dracory/nodestore v0.14.0 h1:nM1OdWrY2blZbCaMWpO+WC3F0wLmq8OoO7uyFkVA
 github.com/dracory/nodestore v0.14.0/go.mod h1:CvBs9slIUlYE5we7t/ucSOu50jDqpyFnU60ShKmaolA=
 github.com/dracory/nodestore v0.15.0 h1:9dLMiS4gwXYWDZeOBNz+hhFdb0xkNHGUoUjCqExfhZM=
 github.com/dracory/nodestore v0.15.0/go.mod h1:CvBs9slIUlYE5we7t/ucSOu50jDqpyFnU60ShKmaolA=
+github.com/dracory/nodestore v0.15.1 h1:4BISmoAA6VdckE1Ip/6E0Lm1akNKoEMszn8sYIw7fbY=
+github.com/dracory/nodestore v0.15.1/go.mod h1:CvBs9slIUlYE5we7t/ucSOu50jDqpyFnU60ShKmaolA=
 github.com/dromara/carbon/v2 v2.7.2 h1:Rih5G1b7QK8SKw1VrvISpqAglKtOCAWpXU8qBaaYQ+c=
 github.com/dromara/carbon/v2 v2.7.2/go.mod h1:GHBwozp4XxEhCri2PaInUwMi7C2QwqulfFjxC0qx6TA=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=

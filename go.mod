@@ -6,7 +6,7 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/dracory/entitystore v1.26.1
 	github.com/dracory/nodebase v0.15.2
-	github.com/dracory/nodestore v0.15.0
+	github.com/dracory/nodestore v0.15.1
 	github.com/eclipse/paho.mqtt.golang v1.5.2
 	github.com/emersion/go-imap v1.2.1
 	github.com/go-sql-driver/mysql v1.10.1

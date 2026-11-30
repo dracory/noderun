@@ -45,6 +45,23 @@ type Runner = nodestore.Runner
 // slice — the nodestore interface the entitystore-backed store returns.
 type InboxWriteSet = nodestore.RunInboxWriteSet
 
+// Run-location operator types (Phase 3): the read projection and the
+// mutation request the engine's operator seam consumes. Payload text is
+// never carried by the view — hash/size only (GOD ruling).
+type RunLocationView = nodestore.RunLocationView
+type RunLocationOperationRequest = nodestore.RunLocationOperationRequest
+
+const (
+	RunLocationKindInbox     = nodestore.RunLocationKindInbox
+	RunLocationKindTraveller = nodestore.RunLocationKindTraveller
+
+	RunLocationOperationHold    = nodestore.RunLocationOperationHold
+	RunLocationOperationRelease = nodestore.RunLocationOperationRelease
+	RunLocationOperationRetry   = nodestore.RunLocationOperationRetry
+	RunLocationOperationDelete  = nodestore.RunLocationOperationDelete
+	RunLocationOperationMove    = nodestore.RunLocationOperationMove
+)
+
 // parentMsgID is the lineage-metadata extraction shared with the
 // nodestore journal writer.
 var parentMsgID = nodestore.ParentMsgID
