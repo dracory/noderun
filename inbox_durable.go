@@ -583,3 +583,51 @@ func ParseDurableFlag(value interface{}) (bool, bool) {
 	}
 	return false, false
 }
+
+// PutRunTimer forwards one node-requested timer upsert into the open slice
+// write-set. The engine drains these calls after node execution; they are not
+// part of the base write-set controller contract because stores without timer
+// support simply fail the type assertion.
+func (b *durableInboxBackend) PutRunTimer(timer *RunTimer) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.writeSet == nil {
+		return fmt.Errorf("durable inbox write-set is not active")
+	}
+	timerWriteSet, ok := b.writeSet.(RunTimerWriteSet)
+	if !ok {
+		return fmt.Errorf("durable inbox write-set does not support timers")
+	}
+	return timerWriteSet.PutRunTimer(timer)
+}
+
+// CancelRunTimers forwards a scoped timer cancellation into the open slice
+// write-set.
+func (b *durableInboxBackend) CancelRunTimers(workflowID, nodeID, group, key string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.writeSet == nil {
+		return fmt.Errorf("durable inbox write-set is not active")
+	}
+	timerWriteSet, ok := b.writeSet.(RunTimerWriteSet)
+	if !ok {
+		return fmt.Errorf("durable inbox write-set does not support timers")
+	}
+	return timerWriteSet.CancelRunTimers(workflowID, nodeID, group, key)
+}
+
+// CompleteRunTimer forwards the materialized timer acknowledgement into the
+// open slice write-set. The fire token prevents an older fire from deleting a
+// replacement row that reused the same logical key.
+func (b *durableInboxBackend) CompleteRunTimer(timerID, fireToken string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.writeSet == nil {
+		return fmt.Errorf("durable inbox write-set is not active")
+	}
+	timerWriteSet, ok := b.writeSet.(RunTimerWriteSet)
+	if !ok {
+		return fmt.Errorf("durable inbox write-set does not support timers")
+	}
+	return timerWriteSet.CompleteRunTimer(timerID, fireToken)
+}

@@ -92,13 +92,38 @@ func (e *WorkflowEngine) ApplyRunLocationOperation(ctx context.Context, req RunL
 		}
 	}
 
+	// Operator mutations must honor the workflow's journal configuration:
+	// timer-row deletion terminally resolves the held journal instance, and
+	// that resolution is a no-op on the raw store because its journal writer
+	// is option-gated. Route through the same isolated per-workflow view the
+	// traversal write-sets use; the view shares the underlying entitystore,
+	// so only journal behavior differs.
+	if exact, ok := store.(*nodestore.EntityInboxStore); ok && exact != nil {
+		viewStore := exact.WithJournalOptions(e.journalOptionsFor(workflow))
+		if e.travellerExecution.Load() {
+			viewStore = viewStore.WithTravellerExecution()
+		}
+		store = viewStore
+	}
+
 	view, err := store.ApplyRunLocationOperation(ctx, req)
 	if err != nil {
 		return nil, err
 	}
+	e.notifyRunLocationChanged(req.WorkflowID)
 	if view != nil {
 		e.EmitEvent(req.WorkflowID, view.NodeID, "", "info",
 			fmt.Sprintf("operator %s on %s location %s (operator %s)", req.Operation, view.Kind, view.ID, req.Operator))
+	}
+
+	// Timer release does not admit the stored payload directly: the due
+	// scanner must materialize it as a control row so timer completion shares
+	// the control slice write-set. Delete is durable-only.
+	if view != nil && view.Kind == RunLocationKindTimer {
+		if req.Operation == RunLocationOperationRelease && workflow != nil && !paused {
+			go e.fireDueRunTimers(req.WorkflowID)
+		}
+		return view, nil
 	}
 
 	// Only a queued/pending outcome needs live-memory reconciliation.

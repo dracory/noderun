@@ -54,6 +54,10 @@ type WorkflowEngine struct {
 	// without duplicating rows still owned by pre-pause in-flight
 	// traversals.
 	pausedRowIDs map[string]map[string]bool
+
+	// runLocationNotify fans durable-location mutation notifications out
+	// to realtime subscribers (badges). See run_location_notify.go.
+	runLocationNotify runLocationListeners
 	// pausedMemory is the no-durable-store fallback backlog. It is
 	// process-local by necessity; durability requires DurableInboxStore.
 	pausedMemory map[string][]InboxItem
@@ -83,6 +87,13 @@ type WorkflowEngine struct {
 	// an overlapping activation could register its stopper into the
 	// new run's list.
 	deployLocks map[string]*sync.Mutex
+	// timerWorkers owns the per-workflow durable due-timer scanners. They are
+	// deliberately independent of runCtx because a deployed workflow without
+	// long-lived stoppers remains deployed after activation clears runCtx.
+	timerWorkers map[string]context.CancelFunc
+	// timerOps buffers node-requested timer mutations against the executing
+	// input envelope until the post-execution write-set opens.
+	timerOps map[string][]runTimerOperation
 	// seq is the global event/message sequence counter
 	seq int64
 	// AllowExec gates the exec node's arbitrary command execution.
@@ -256,6 +267,8 @@ func NewWorkflowEngine() *WorkflowEngine {
 		runCtx:             make(map[string]context.Context),
 		runGen:             make(map[string]int64),
 		deployLocks:        make(map[string]*sync.Mutex),
+		timerWorkers:       make(map[string]context.CancelFunc),
+		timerOps:           make(map[string][]runTimerOperation),
 		pendingWF:          make(map[string]string),
 		nodeFactories:      make(map[string]nodebase.NodeRegistration),
 		travelParked:       make(map[string]map[string][]string),
@@ -611,6 +624,7 @@ func (e *WorkflowEngine) StopWorkflow(workflowID string) error {
 	delete(e.travelParkedLoaded, workflowID)
 	e.travelParkedMu.Unlock()
 	pauseMu.Unlock()
+	e.stopRunTimerWorker(workflowID)
 
 	// Notify the run-lifecycle observer (e.g. the dashboard hub) so
 	// observer-held run state is dropped alongside the engine's.
@@ -858,6 +872,10 @@ func (e *WorkflowEngine) executeWorkflow(ctx context.Context, workflow nodestore
 		}
 		e.signalQueues(workflow.GetID())
 	}
+	// Durable timers outlive activation and stopper-less runCtx entries. The
+	// scanner is therefore keyed to the deployed workflow lifecycle and is
+	// stopped only by StopWorkflow/abandoned activation.
+	e.startRunTimerWorker(workflow.GetID())
 }
 
 // errSuperseded reports that a run was replaced by a redeploy before its
@@ -883,6 +901,7 @@ func (e *WorkflowEngine) abandonRun(workflowID string, ctx context.Context, gen 
 	for _, s := range stoppers {
 		_ = s.Stop()
 	}
+	e.stopRunTimerWorker(workflowID)
 	if e.deployObserver != nil {
 		e.deployObserver.WorkflowStopped(workflowID)
 	}
@@ -906,7 +925,11 @@ func (e *WorkflowEngine) runNode(ctx context.Context, workflowID string, node no
 	}
 
 	start := time.Now()
-	out, err := safeExecuteNode(executor, ctx, payload)
+	execCtx := ctx
+	if payload != nil {
+		execCtx = contextWithTimerExecution(ctx, workflowID, node.GetID(), payload.GetID())
+	}
+	out, err := safeExecuteNode(executor, execCtx, payload)
 	dur := time.Since(start)
 	if err != nil {
 		e.recordRun(workflowID, node, payload, nil, dur, err)
@@ -1642,6 +1665,10 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 			inputTravelID = travellerInstanceID(in)
 		}
 		out, runErr := e.runNode(ctx, workflowID, node, executor, in)
+		timerOps := []runTimerOperation(nil)
+		if in != nil {
+			timerOps = e.takeTimerOperations(workflowID, in.GetID())
+		}
 		executions++
 
 		var quotaErr error
@@ -1663,9 +1690,11 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		var writeSet sliceWriteSetController
 		writeSetActive := false
 		writeSetUnavailable := false
+		writeSetTransactional := false
 		writeSetBlocked := len(inboxes.blocked)
 		if item.ID != "" {
 			if controller, ok := inboxes.backend.(sliceWriteSetController); ok && controller.WriteSetSupported() {
+				writeSetTransactional = true
 				writeSet = controller
 				if err := writeSet.BeginWriteSet(ctx); err != nil {
 					writeSetUnavailable = true
@@ -1675,6 +1704,17 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				} else {
 					writeSetActive = true
 				}
+			}
+		}
+		// Executions without a consumed durable row cannot join a slice
+		// transaction even when the store supports one. Non-transactional
+		// backends use the same idempotent direct path; transactional rows
+		// keep the stronger write-set contract below.
+		if len(timerOps) > 0 && runErr == nil && quotaErr == nil && !writeSetTransactional {
+			if err := e.applyRunTimerOperationsDirect(ctx, timerOps); err != nil {
+				runErr = fmt.Errorf("durable timer operation failed: %w", err)
+			} else {
+				timerOps = nil
 			}
 		}
 
@@ -1768,6 +1808,12 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				InputClaimed: true,
 				Emitted:      emitted,
 			}
+			if in != nil && in.GetMetadata() != nil {
+				timerHeld, _ := in.GetMetadata()[nodestore.TimerHeldMetaKey].(bool)
+				journalSlice.InputTimer = timerHeld
+				timerID, _ := in.GetMetadata()[nodestore.TimerIDMetaKey].(string)
+				journalSlice.TimerFired = timerID != ""
+			}
 			if runErr != nil {
 				journalSlice.Err = runErr.Error()
 			} else if quotaErr != nil {
@@ -1799,6 +1845,16 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 			// The transaction either acks the row or leaves it recoverable; in
 			// both cases the legacy post-dispatch autocommit ack must not run.
 			outcome.skipPostAck = true
+			sliceWriteErr := error(nil)
+			if !fanoutFailed {
+				sliceWriteErr = flushRunTimerOperations(writeSet, timerOps)
+				if sliceWriteErr == nil {
+					sliceWriteErr = e.recordJournalSlice(writeSet, journalSlice)
+				}
+				if sliceWriteErr == nil {
+					sliceWriteErr = completeMaterializedRunTimer(writeSet, in)
+				}
+			}
 			if fanoutFailed {
 				if rollbackErr := writeSet.RollbackWriteSet(); rollbackErr != nil {
 					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", fmt.Sprintf("inbox write-set rollback failed: %v", rollbackErr))
@@ -1812,15 +1868,15 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				}
 				e.journalReleased(travel, workflowID, in, node.GetID(), "fan-out failed")
 				requeueConsumed()
-			} else if jerr := e.recordJournalSlice(writeSet, journalSlice); jerr != nil {
-				// A journal write failure inside the write-set aborts the
+			} else if sliceWriteErr != nil {
+				// A timer/journal write failure inside the write-set aborts the
 				// slice exactly like an inbox write failure: roll back,
 				// release the claim, requeue for retry.
 				if rollbackErr := writeSet.RollbackWriteSet(); rollbackErr != nil {
 					e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", fmt.Sprintf("inbox write-set rollback failed: %v", rollbackErr))
 				}
 				inboxes.blocked = inboxes.blocked[:writeSetBlocked]
-				journalErr := fmt.Errorf("traveller journal slice failed: %w", jerr)
+				journalErr := fmt.Errorf("processing slice write-set operation failed: %w", sliceWriteErr)
 				report.record(journalErr)
 				e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", journalErr.Error())
 				if releaseErr := writeSet.ReleaseWriteSetClaim(item.ID); releaseErr != nil {
@@ -1835,10 +1891,18 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 				// would report a lost claim or complete the staged row, so
 				// the commit skips the consumed-row ack and only flushes the
 				// journal slice + pipelined next-claim.
+				var commitErr error
 				if journalSlice != nil && journalSlice.InputHeld {
-					return writeSet.CommitWriteSet("", item.Sequence)
+					commitErr = writeSet.CommitWriteSet("", item.Sequence)
+				} else {
+					commitErr = writeSet.CommitWriteSet(item.ID, item.Sequence)
 				}
-				return writeSet.CommitWriteSet(item.ID, item.Sequence)
+				if commitErr == nil {
+					// Realtime invalidation: every committed slice mutates the
+					// durable location set (input consumed, outputs emitted).
+					e.notifyRunLocationChanged(workflowID)
+				}
+				return commitErr
 			}(); err != nil {
 				commitErr := fmt.Errorf("inbox write-set commit failed: %w", err)
 				report.record(commitErr)

@@ -45,6 +45,13 @@ type Runner = nodestore.Runner
 // slice — the nodestore interface the entitystore-backed store returns.
 type InboxWriteSet = nodestore.RunInboxWriteSet
 
+// RunTimer is the durable timer representation consumed by the runner.
+type RunTimer = nodestore.RunTimer
+
+// RunTimerWriteSet is the optional transaction-scoped timer extension of
+// an inbox write-set.
+type RunTimerWriteSet = nodestore.RunTimerWriteSet
+
 // Run-location operator types (Phase 3): the read projection and the
 // mutation request the engine's operator seam consumes. Payload text is
 // never carried by the view — hash/size only (GOD ruling).
@@ -54,6 +61,7 @@ type RunLocationOperationRequest = nodestore.RunLocationOperationRequest
 const (
 	RunLocationKindInbox     = nodestore.RunLocationKindInbox
 	RunLocationKindTraveller = nodestore.RunLocationKindTraveller
+	RunLocationKindTimer     = nodestore.RunLocationKindTimer
 
 	RunLocationOperationHold    = nodestore.RunLocationOperationHold
 	RunLocationOperationRelease = nodestore.RunLocationOperationRelease
