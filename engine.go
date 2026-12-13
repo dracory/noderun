@@ -306,6 +306,20 @@ func (e *WorkflowEngine) RunningFlow(workflowID string) (nodestore.WorkflowInter
 	return scrubWorkflowCredentials(workflow), true
 }
 
+// RunningFlowForExecution returns the LIVE expanded workflow a run is
+// executing — the same object inject/DeliverSync traverse. Executors
+// that emit asynchronously (function sends, switch repair, sort/batch
+// drains) must traverse this graph: RunningFlow's masked clone would
+// re-mask injected credentials and break credential-bearing nodes
+// downstream. This is an engine-internal seam — never expose the
+// result through admin/status surfaces.
+func (e *WorkflowEngine) RunningFlowForExecution(workflowID string) (nodestore.WorkflowInterface, bool) {
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
+	workflow, ok := e.flows[workflowID]
+	return workflow, ok
+}
+
 // RunContext returns the live run context for workflowID — bound to
 // StopWorkflow so node-side emissions cancel with the run. Falls back
 // to context.Background when the workflow is not running.
@@ -1049,6 +1063,18 @@ func (e *WorkflowEngine) inject(workflowID, fromNodeID string, payload nodestore
 	delete(payload.GetMetadata(), "preserveMsgId")
 	if !preserve {
 		payload.GetMetadata()["msgId"] = msgID
+		// Bind the pending correlation into the top link-call stack
+		// entry before the traversal goroutine starts — linkOut
+		// "return" resolves via this entry msgId, which stays correct
+		// even when a nested linkCall overwrites metadata["msgId"]
+		// mid-traversal. preserveMsgId pushes (linkOut "link") skip
+		// this: their pending channel is fire-and-forget and the top
+		// entry belongs to the outer call.
+		if stack, ok := payload.GetMetadata()[nodebase.LinkCallStackKey].([]interface{}); ok && len(stack) > 0 {
+			if top, ok := stack[len(stack)-1].(map[string]interface{}); ok {
+				top["msgId"] = msgID
+			}
+		}
 	}
 	// Birth the per-instance envelope ID (UUIDv7): unique to this
 	// message instance — edge clones get their own fresh IDs with
@@ -1205,7 +1231,11 @@ func (e *WorkflowEngine) Emit(workflowID, nodeID string, payload nodestore.Messa
 }
 
 // ResolveResponse delivers a payload to a pending injected message (e.g.
-// an httpResponse node replying to an HTTP trigger request).
+// an httpResponse node replying to an HTTP trigger request). The payload
+// is cloned first: response nodes resolve with their own input message,
+// which remains owned by the producing traversal (journaled, possibly
+// forwarded) — handing the same object to the waiter would let both
+// sides mutate shared maps concurrently.
 func (e *WorkflowEngine) ResolveResponse(msgID string, payload nodestore.MessageInterface) error {
 	e.runMu.Lock()
 	ch, ok := e.pending[msgID]
@@ -1215,9 +1245,9 @@ func (e *WorkflowEngine) ResolveResponse(msgID string, payload nodestore.Message
 	}
 	e.runMu.Unlock()
 	if !ok {
-		return fmt.Errorf("no pending request for message %q", msgID)
+		return fmt.Errorf("no pending request for message %q: %w", msgID, nodebase.ErrNoPendingResponse)
 	}
-	ch <- payload
+	ch <- nodebase.ClonePayload(payload)
 	return nil
 }
 

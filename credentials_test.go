@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/dracory/nodebase"
 	_ "github.com/dracory/nodebase/builtin"
 	. "github.com/dracory/noderun"
 	nodestore "github.com/dracory/nodestore"
@@ -57,5 +58,28 @@ func TestCredentialsProviderInjection(t *testing.T) {
 	// works on a clone.
 	if node.GetData()["password"] != nodestore.CredentialSentinel {
 		t.Fatalf("stored node tainted with secret: %v", node.GetData()["password"])
+	}
+
+	// Executors emitting asynchronously traverse the LIVE flow —
+	// RunningFlowForExecution (preferred by nodebase.ExecutionWorkflow)
+	// must carry the injected secret or downstream credential nodes
+	// re-resolve the sentinel (the __PWRD__ regression).
+	live, ok := engine.RunningFlowForExecution("wf-creds")
+	if !ok {
+		t.Fatal("live running flow missing")
+	}
+	ln := live.FindNodeByID("n1")
+	if ln == nil {
+		t.Fatal("node n1 missing from live running flow")
+	}
+	if ln.GetData()["password"] != "hunter2" {
+		t.Fatalf("execution flow lost injected secret: %v", ln.GetData()["password"])
+	}
+	execFlow, ok := nodebase.ExecutionWorkflow(engine, "wf-creds")
+	if !ok {
+		t.Fatal("ExecutionWorkflow reported no running flow")
+	}
+	if got := execFlow.FindNodeByID("n1").GetData()["password"]; got != "hunter2" {
+		t.Fatalf("ExecutionWorkflow did not return the credential-injected flow: %v", got)
 	}
 }
