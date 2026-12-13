@@ -1,6 +1,7 @@
 package noderunner
 
 import (
+	"fmt"
 	"context"
 	"strings"
 	"testing"
@@ -69,6 +70,65 @@ func TestDurableBackendAdmitStored(t *testing.T) {
 	}
 	if store.saves != 1 {
 		t.Fatalf("admit must not re-insert, saves=%d", store.saves)
+	}
+}
+
+
+// unserializableFakeStore mimics the real EntityInboxStore hitting a
+// payload that cannot serialize (live goja func in metadata): every
+// save fails with the sentinel error.
+type unserializableFakeStore struct {
+	*FakeDurableStore
+	err error
+}
+
+func (s *unserializableFakeStore) SaveInboxItem(item *DurableInboxItem) error {
+	return s.err
+}
+
+// TestDurableBackendUnserializableFallsBackToMemory verifies a payload
+// that can never persist (sentinel serialization error) is still
+// delivered in memory — not dropped — while transient store errors
+// still abort the offer.
+func TestDurableBackendUnserializableFallsBackToMemory(t *testing.T) {
+	sentinelErr := fmt.Errorf("failed to serialize inbox payload: %w: %w", ErrInboxPayloadNotSerializable, fmt.Errorf("json: unsupported type"))
+	store := &unserializableFakeStore{FakeDurableStore: NewFakeDurableStore(), err: sentinelErr}
+	backend := NewDurableInboxBackend("wf", store)
+	backend.(interface{ SetDurableNodes(map[string]bool) }).SetDurableNodes(map[string]bool{"d": true})
+
+	var warnings []string
+	backend.(interface{ setWarnSink(func(string, string)) }).setWarnSink(func(nodeID, message string) {
+		warnings = append(warnings, nodeID+": "+message)
+	})
+
+	// Sentinel failure: enqueue succeeds, message stays in memory.
+	if err := backend.Enqueue(item("d")); err != nil {
+		t.Fatalf("unserializable payload must fall back to memory, got error: %v", err)
+	}
+	if got := store.RowCount("wf"); got != 0 {
+		t.Fatalf("no row must persist for unserializable payload, got %d", got)
+	}
+	got, ok, err := backend.(InboxBackend).Dequeue()
+	if err != nil || !ok {
+		t.Fatalf("memory fallback item must dequeue, ok=%v err=%v", ok, err)
+	}
+	if got.NodeID != "d" {
+		t.Fatalf("expected node d, got %q", got.NodeID)
+	}
+
+	// Warning fires once per node, not per message.
+	_ = backend.Enqueue(item("d"))
+	_ = backend.Enqueue(item("d"))
+	if len(warnings) != 1 {
+		t.Fatalf("expected exactly one warning per node, got %d: %v", len(warnings), warnings)
+	}
+
+	// Transient (non-sentinel) store errors still abort the offer.
+	store.err = fmt.Errorf("connection reset")
+	if err := backend.Enqueue(item("d")); err == nil {
+		t.Fatal("transient store errors must still surface")
+	} else if !strings.Contains(err.Error(), "durable inbox persist failed") {
+		t.Fatalf("unexpected error shape: %v", err)
 	}
 }
 

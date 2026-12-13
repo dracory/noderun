@@ -12,6 +12,10 @@ import (
 // engine code and public consumers source-compatible while the
 // canonical types live where the data lives.
 
+// ErrInboxPayloadNotSerializable aliases the nodestore sentinel —
+// see its documentation there.
+var ErrInboxPayloadNotSerializable = nodestore.ErrInboxPayloadNotSerializable
+
 // DurableInboxItem is one persisted inbox entity (UUIDv7 id, seq_ms
 // ordering — see nodestore for the ordering contract).
 type DurableInboxItem = nodestore.RunInboxItem

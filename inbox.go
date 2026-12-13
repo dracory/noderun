@@ -327,6 +327,13 @@ func (e *WorkflowEngine) newInboxWithStore(workflowID string, workflow nodestore
 	if c, ok := backend.(claimantSetter); ok {
 		c.SetClaimant(e.runnerID(), e.leaseTTL())
 	}
+	// Memory-only degradation warnings (unserializable payloads — live
+	// goja funcs in transit) surface on the workflow event log.
+	if ws, ok := backend.(interface{ setWarnSink(func(string, string)) }); ok {
+		ws.setWarnSink(func(nodeID, message string) {
+			e.EmitEvent(workflowID, nodeID, "", "warning", message)
+		})
+	}
 
 	def := nodeInboxConfig{capacity: e.InboxCapacity, policy: e.InboxPolicy}
 	if def.policy == "" {

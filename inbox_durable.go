@@ -2,6 +2,7 @@ package noderunner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -178,6 +179,9 @@ type durableInboxBackend struct {
 	writeSetPending map[string]int
 	writeSetOwner   string
 	writeSetTTL     time.Duration
+
+	warnSink              func(nodeID, message string)
+	warnedUnserializable  map[string]bool
 }
 
 // InboxWriteSetStore is the optional DurableInboxStore extension used
@@ -194,10 +198,11 @@ type InboxWriteSetStore interface {
 // called by newInbox after resolving config.
 func NewDurableInboxBackend(workflowID string, store DurableInboxStore) InboxBackend {
 	return &durableInboxBackend{
-		workflowID: workflowID,
-		store:      store,
-		durable:    map[string]bool{},
-		pending:    map[string]int{},
+		workflowID:           workflowID,
+		store:                store,
+		durable:              map[string]bool{},
+		pending:              map[string]int{},
+		warnedUnserializable: map[string]bool{},
 	}
 }
 
@@ -436,6 +441,13 @@ func (b *durableInboxBackend) CommitWriteSet(ackID string, ackSequence int64) er
 }
 
 // Enqueue persists durable-node items first, then appends the entry.
+// A payload that is inherently unserializable — a live goja function a
+// script attached to the message, channels, cyclic structures — can
+// never be persisted, so the entry degrades to memory-only delivery
+// (exact Node-RED semantics) instead of being dropped: durability is
+// impossible for it by nature, and crash recovery of a half-completed
+// message missing its functions would be broken anyway. Transient
+// store errors still abort the offer as before.
 func (b *durableInboxBackend) Enqueue(item InboxItem) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -454,14 +466,31 @@ func (b *durableInboxBackend) Enqueue(item InboxItem) error {
 			err = b.store.SaveInboxItem(stored)
 		}
 		if err != nil {
-			return fmt.Errorf("durable inbox persist failed: %w", err)
+			if !errors.Is(err, ErrInboxPayloadNotSerializable) {
+				return fmt.Errorf("durable inbox persist failed: %w", err)
+			}
+			if !b.warnedUnserializable[item.NodeID] {
+				b.warnedUnserializable[item.NodeID] = true
+				if b.warnSink != nil {
+					b.warnSink(item.NodeID, "inbox payload is not serializable (live function or unsupported value in transit) — delivering in memory only, this hop is not crash-durable")
+				}
+			}
+		} else {
+			entry.id = stored.ID
+			entry.sequence = stored.Sequence
 		}
-		entry.id = stored.ID
-		entry.sequence = stored.Sequence
 	}
 	b.entries = append(b.entries, entry)
 	b.pending[item.NodeID]++
 	return nil
+}
+
+// setWarnSink implements warnSinkSetter — the engine wires its event
+// log here so memory-only degradations surface once per node per run.
+func (b *durableInboxBackend) setWarnSink(sink func(nodeID, message string)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.warnSink = sink
 }
 
 // Dequeue removes the oldest entry. With a claim-capable store the row
