@@ -95,17 +95,28 @@ func (e *WorkflowEngine) problemQueueID(workflowID string) (string, bool) {
 //     marked fromCatch, whose catch branch failure is itself
 //     uncaught.
 func (e *WorkflowEngine) RouteFailure(workflowID string, node nodestore.NodeInterface, in nodestore.MessageInterface, cause error) {
+	e.routeFailureClaimed(workflowID, node, in, cause)
+}
+
+// routeFailureClaimed runs the RouteFailure ladder and reports whether
+// the failure was claimed by in-flow handling (an error port or a
+// catch node) as opposed to the problem queue. The dispatch loop uses
+// the answer to keep claimed failures out of the error event log —
+// Node-RED treats a caught error as handled, not as an unhandled
+// failure worth error-level noise.
+func (e *WorkflowEngine) routeFailureClaimed(workflowID string, node nodestore.NodeInterface, in nodestore.MessageInterface, cause error) bool {
 	if node == nil {
 		e.EmitEvent(workflowID, "", "", "error", fmt.Sprintf("failure routing skipped: missing node (%v)", cause))
-		return
+		return false
 	}
 	if e.dispatchErrorPort(workflowID, node, in, cause) {
-		return
+		return true
 	}
 	if e.dispatchCatch(workflowID, node, in, cause) {
-		return
+		return true
 	}
 	e.dispatchProblem(workflowID, node, in, cause)
+	return false
 }
 
 // errorCatchOutputs maps the external-facing built-in types that

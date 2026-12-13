@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"strings"
+
 	"testing"
 	"time"
 )
@@ -203,8 +203,13 @@ func TestInjectTraversesOnlySourceDownstream(t *testing.T) {
 
 // TestManualInjectToResponseNode asserts the fire-and-forget contract:
 // an injected message that reaches an httpResponse with no pending
-// request produces a clear error event (not a hang or a panic). This
-// is what the user sees when a manual inject lands on a response node.
+// request is a silent no-op (not a hang, a panic, or an error event).
+// Node-RED parity: response nodes firing without a live correlation —
+// whether the request was already answered, the client left, or the
+// message never came from an HTTP request at all — drop silently.
+// Anything louder floods the journal in normal operation, because
+// fire-and-forget branches of request-driven flows hit this path
+// routinely.
 func TestManualInjectToResponseNode(t *testing.T) {
 	workflow := &Workflow{
 		ID:   "test-inject-nopending",
@@ -235,14 +240,16 @@ func TestManualInjectToResponseNode(t *testing.T) {
 	}
 	engine.DiscardPending(msgID) // fire-and-forget, same as the editor button
 
-	events := waitForEvents(engine, workflow.ID, 2*time.Second, func(ev NodeEvent) bool {
+	// Give the traversal a moment to drain, then assert: no error
+	// events from the response node at all.
+	time.Sleep(500 * time.Millisecond)
+	events := waitForEvents(engine, workflow.ID, 500*time.Millisecond, func(ev NodeEvent) bool {
 		return ev.NodeID == "resp" && ev.Level == "error"
 	})
 	if n := countEvents(events, func(ev NodeEvent) bool {
-		return ev.NodeID == "resp" && ev.Level == "error" &&
-			strings.Contains(ev.Message, "no pending request")
-	}); n != 1 {
-		t.Fatalf("expected 1 'no pending request' error from httpResponse; events=%v", events)
+		return ev.NodeID == "resp" && ev.Level == "error"
+	}); n != 0 {
+		t.Fatalf("expected no error events from httpResponse with expired correlation; events=%v", events)
 	}
 }
 

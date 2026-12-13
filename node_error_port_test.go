@@ -181,3 +181,77 @@ func TestErrorPortFlagOffProblemQueue(t *testing.T) {
 		t.Fatalf("nothing may emit on output_2 without errorCatch, got %v", got)
 	}
 }
+
+// TestCatchClaimedFailureStaysOutOfErrorLog pins the noise-suppression
+// parity ruling: a node failure claimed by an in-scope catch node is
+// handled in-flow (Node-RED semantics — a caught error is not an
+// unhandled error) and must NOT produce an error-level workflow event.
+// Before the fix every executor failure was error-logged
+// unconditionally before the ladder ran, so routinely-caught failures
+// (e.g. dedupe-by-constraint INSERT collisions) flooded the journal.
+func TestCatchClaimedFailureStaysOutOfErrorLog(t *testing.T) {
+	store := NewFakeDurableStore()
+	workflow := errorPortTestFlow("wf-catchquiet", false,
+		[]Node{
+			{ID: "catch1", Type: "catch", Data: map[string]interface{}{"scope": "all"}},
+			{ID: "dbg", Type: "debug", Data: map[string]interface{}{}},
+		},
+		[]Edge{
+			{ID: "e3", Source: "catch1", Target: "dbg"},
+		})
+
+	engine := NewEngine()
+	engine.DurableInboxStore = store
+	if _, err := engine.DeployWorkflow(context.Background(), workflow, nil); err != nil {
+		t.Fatalf("deploy failed: %v", err)
+	}
+	t.Cleanup(func() { _ = engine.StopWorkflow(workflow.ID) })
+
+	injectInto(t, engine, workflow.ID, "hello")
+
+	// The catch branch must fire — proof the failure was claimed.
+	got := waitForDebugValues(engine, workflow.ID, 1, 3*time.Second)
+	if len(got) != 1 {
+		evs := waitForEvents(engine, workflow.ID, 500*time.Millisecond, func(ev NodeEvent) bool { return false })
+		t.Fatalf("catch branch never ran, got %v events=%v", got, evs)
+	}
+
+	// And the workflow event log must carry NO error-level entry for
+	// the failing node — the catch claimed it.
+	time.Sleep(300 * time.Millisecond)
+	events := waitForEvents(engine, workflow.ID, 500*time.Millisecond, func(ev NodeEvent) bool {
+		return ev.NodeID == "req" && ev.Level == "error"
+	})
+	if n := countEvents(events, func(ev NodeEvent) bool {
+		return ev.NodeID == "req" && ev.Level == "error"
+	}); n != 0 {
+		t.Fatalf("catch-claimed failure must stay out of the error log; events=%v", events)
+	}
+}
+
+// TestUnclaimedFailureIsErrorLogged guards the flip side: a failure
+// with no error port and no catch in scope falls through to the
+// problem queue AND keeps its error-level event — operators must see
+// dead letters.
+func TestUnclaimedFailureIsErrorLogged(t *testing.T) {
+	store := NewFakeDurableStore()
+	workflow := errorPortTestFlow("wf-errloud", false, nil, nil)
+
+	engine := NewEngine()
+	engine.DurableInboxStore = store
+	if _, err := engine.DeployWorkflow(context.Background(), workflow, nil); err != nil {
+		t.Fatalf("deploy failed: %v", err)
+	}
+	t.Cleanup(func() { _ = engine.StopWorkflow(workflow.ID) })
+
+	injectInto(t, engine, workflow.ID, "hello")
+
+	events := waitForEvents(engine, workflow.ID, 3*time.Second, func(ev NodeEvent) bool {
+		return ev.NodeID == "req" && ev.Level == "error"
+	})
+	if n := countEvents(events, func(ev NodeEvent) bool {
+		return ev.NodeID == "req" && ev.Level == "error"
+	}); n == 0 {
+		t.Fatalf("unclaimed failure must be error-logged; events=%v", events)
+	}
+}

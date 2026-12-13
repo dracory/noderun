@@ -949,7 +949,13 @@ func (e *WorkflowEngine) runNode(ctx context.Context, workflowID string, node no
 		e.recordRun(workflowID, node, payload, nil, dur, err)
 		e.setNodeStatus(workflowID, node.GetID(), nodestore.NodeStatusError)
 		e.notifyStatus(workflowID, node, nodestore.NodeStatusError, payload)
-		e.EmitEvent(workflowID, node.GetID(), name, "error", err.Error())
+		// No error event here: whether the failure is noise or handled
+		// depends on the failure ladder (error port → catch → problem
+		// queue), which only resolves downstream of this call. The
+		// dispatch loop emits the error event for unclaimed failures;
+		// a failure claimed by an error port or catch node is handled
+		// in-flow and stays out of the error log (Node-RED semantics —
+		// a caught error is not an unhandled error).
 		return nil, err
 	}
 
@@ -1973,7 +1979,14 @@ func (e *WorkflowEngine) traverse(ctx context.Context, workflowID string, workfl
 		}
 
 		if runErr != nil {
-			e.RouteFailure(workflowID, node, in, runErr)
+			if !e.routeFailureClaimed(workflowID, node, in, runErr) {
+				// Unclaimed failure: no error port, no catch node —
+				// it dead-letters into the problem queue, which is
+				// exactly what the operator must see. Claimed
+				// failures are handled in-flow and stay silent
+				// (Node-RED catch semantics).
+				e.EmitEvent(workflowID, node.GetID(), nodebase.NodeName(node), "error", runErr.Error())
+			}
 		}
 		if quotaErr != nil {
 			e.RouteFailure(workflowID, node, in, quotaErr)
