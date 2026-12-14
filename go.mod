@@ -5,11 +5,11 @@ go 1.27.0
 require (
 	github.com/coder/websocket v1.8.16
 	github.com/dracory/entitystore v1.26.1
-	github.com/dracory/nodebase v0.21.0
+	github.com/dracory/nodebase v0.21.1
 	github.com/dracory/nodestore v0.21.0
 	github.com/eclipse/paho.mqtt.golang v1.5.2
 	github.com/emersion/go-imap v1.2.1
-	github.com/go-sql-driver/mysql v1.10.1
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.12.3
 	modernc.org/sqlite v1.64.0
 )

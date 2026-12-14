@@ -64,6 +64,8 @@ github.com/dracory/nodebase v0.20.5 h1:LsH/DoI+Jn93sQZQ+2DxJvbI40OVRelZjN2xOGOCA
 github.com/dracory/nodebase v0.20.5/go.mod h1:9jjQZbZEQ+e0pU/C2Obnfm0zlHWG7/TUVUa6p+NyFIU=
 github.com/dracory/nodebase v0.21.0 h1:i1D6GYNDkLUms80DEKHqkah4r/OgVmHj7XcLxyGSlT0=
 github.com/dracory/nodebase v0.21.0/go.mod h1:uAxNvmA1Gsf94IhU//EDjZXq/zQXENfQA4QJykfLkd4=
+github.com/dracory/nodebase v0.21.1 h1:ZUbmtFsJfGlMbUwMmm3hDJ5tKXjiv3rjWZE1wfKHVEQ=
+github.com/dracory/nodebase v0.21.1/go.mod h1:oJt27hLq4lXhzOS4VV51+sh8D9iV+fMJzu3PgbP5KN0=
 github.com/dracory/nodestore v0.18.0 h1:6HkNg5OaprqpHSkCSBwm+HEEZ1jbSu8BsWueTHOwZ30=
 github.com/dracory/nodestore v0.18.0/go.mod h1:FVv2zQsj1PRFLTeVqm5kH4P/KTgRH9f8rxhJ0epb/+k=
 github.com/dracory/nodestore v0.19.0 h1:JUWAdgwPFwbdRCq18C1nW+dfe2Vbl7YqOEbyxLSyMvQ=
@@ -108,6 +110,8 @@ github.com/go-sourcemap/sourcemap v2.1.4+incompatible h1:a+iTbH5auLKxaNwQFg0B+TC
 github.com/go-sourcemap/sourcemap v2.1.4+incompatible/go.mod h1:F8jJfvm2KbVjc5NqelyYJmf/v5J0dwNLS2mL4sNA1Jg=
 github.com/go-sql-driver/mysql v1.10.1 h1:arlSnNLq6a5yxGxV7qg9lF4j0C+KwD6NbQyKr9QL6ME=
 github.com/go-sql-driver/mysql v1.10.1/go.mod h1:M+cqaI7+xxXGG9swrdeUIoPG3Y3KCkF0pZej+SK+nWk=
+github.com/go-sql-driver/mysql v1.11.0 h1:0dFnuu2mR7g+8Smo/rL18y1WnTLgVrHttzSahf20Gb4=
+github.com/go-sql-driver/mysql v1.11.0/go.mod h1:evJsoGjlO/9BFsnfXyjtluDYb3OSGzPNOnUaBl/2Dao=
 github.com/goccy/go-json v0.12.0 h1:pD+oWouAiz4yruwXIt/iT+lOMeyhr1aTtxzaMP/RgVI=
 github.com/goccy/go-json v0.12.0/go.mod h1:3NdmfEkZlB7YI5UFw/qdFKq8XN1aiWR0YyRPWZNQltY=
 github.com/goccy/go-yaml v1.19.2 h1:PmFC1S6h8ljIz6gMRBopkjP1TVT7xuwrButHID66PoM=
