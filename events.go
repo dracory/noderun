@@ -1,6 +1,8 @@
 package noderunner
 
 import (
+	"strings"
+
 	"github.com/dracory/nodebase"
 	nodestore "github.com/dracory/nodestore"
 	"time"
@@ -26,10 +28,17 @@ import (
 // to its own event cannot loop forever.
 
 // NodesInScope returns the ids of nodes of nodeType in the running
-// workflow whose scope covers sourceNodeID. A node's scope is
-// configured via Data["scope"] ("all" — default/empty — or
-// "selected") and Data["nodes"] (a []interface{} of ids or a
-// comma-separated string). The source node itself is never returned.
+// workflow whose scope covers sourceNodeID. Node-RED parity: an
+// unscoped ("all") event node covers only nodes on the same flow —
+// the same child flow (data.childFlow) for top-level nodes, or the
+// same component-instance interior for expanded subflow copies.
+// Enclosing scopes resolve innermost-first: an event node inside a
+// subflow instance claims the event before tab-level event nodes see
+// it, and the event propagates outward only when no inner scope has a
+// covering node. A node's scope is configured via Data["scope"]
+// ("all" — default/empty — or "selected") and Data["nodes"] (a
+// []interface{} of ids or a comma-separated string). Disabled event
+// nodes never claim. The source node itself is never returned.
 func (e *WorkflowEngine) NodesInScope(workflowID, sourceNodeID, nodeType string) []string {
 	e.runMu.Lock()
 	workflow, ok := e.flows[workflowID]
@@ -38,32 +47,107 @@ func (e *WorkflowEngine) NodesInScope(workflowID, sourceNodeID, nodeType string)
 		return nil
 	}
 
-	var ids []string
+	var source nodestore.NodeInterface
+	var candidates []nodestore.NodeInterface
 	for _, node := range workflow.GetNodes() {
-		if node.GetType() != nodeType || node.GetID() == sourceNodeID {
+		if node.GetID() == sourceNodeID {
+			source = node
 			continue
 		}
-		if scopeCovers(node, sourceNodeID) {
-			ids = append(ids, node.GetID())
+		if node.GetType() == nodeType && !nodeDisabled(workflow, node) {
+			candidates = append(candidates, node)
 		}
 	}
-	return ids
+	if source == nil || len(candidates) == 0 {
+		return nil
+	}
+
+	// Scope levels, innermost first: every "/"-separated prefix of a
+	// namespaced (component-inner) id is an instance interior; "" is
+	// the child-flow (tab) level every node ultimately rolls up to.
+	levels := instanceScopes(sourceNodeID)
+	levels = append(levels, "")
+
+	for _, level := range levels {
+		var ids []string
+		for _, node := range candidates {
+			if eventScope(node.GetID()) != level {
+				continue
+			}
+			if scopeCovers(workflow, node, source, level) {
+				ids = append(ids, node.GetID())
+			}
+		}
+		if len(ids) > 0 {
+			return ids
+		}
+	}
+	return nil
 }
 
-// scopeCovers reports whether node's scope configuration includes
-// sourceNodeID: empty/"all" covers every node, "selected" covers only
-// the configured node ids.
-func scopeCovers(node nodestore.NodeInterface, sourceNodeID string) bool {
-	scope, _ := node.GetData()["scope"].(string)
-	if scope != "selected" {
-		return true // "all", empty or unknown scopes default to flow-wide
-	}
-	for _, id := range nodebase.ParseLinkList(node.GetData()["nodes"]) {
-		if id == sourceNodeID {
-			return true
+// instanceScopes returns the instance-interior prefixes enclosing a
+// namespaced node id, innermost first: "a/b/c" -> ["a/b", "a"].
+// Top-level ids have no instance scopes.
+func instanceScopes(nodeID string) []string {
+	var scopes []string
+	for i := len(nodeID) - 1; i > 0; i-- {
+		if nodeID[i] == '/' {
+			scopes = append(scopes, nodeID[:i])
 		}
 	}
-	return false
+	return scopes
+}
+
+// eventScope returns the instance-interior prefix an event node's id
+// belongs to — everything before the last "/" for expanded
+// component-inner copies ("inst/inner" -> "inst"), "" for top-level
+// nodes.
+func eventScope(nodeID string) string {
+	if i := strings.LastIndex(nodeID, "/"); i >= 0 {
+		return nodeID[:i]
+	}
+	return ""
+}
+
+// scopeCovers reports whether event node covers source within the
+// given scope level. "selected" scope matches only the configured
+// node ids; "all" (empty or unknown) covers every node inside the
+// level — the instance interior for namespaced levels (level
+// membership already proves enclosure), or the same child flow at the
+// tab level.
+func scopeCovers(workflow nodestore.WorkflowInterface, node, source nodestore.NodeInterface, level string) bool {
+	scope, _ := node.GetData()["scope"].(string)
+	if scope == "selected" {
+		for _, id := range nodebase.ParseLinkList(node.GetData()["nodes"]) {
+			if id == source.GetID() {
+				return true
+			}
+		}
+		return false
+	}
+	if level != "" {
+		return true
+	}
+	return sameChildFlow(workflow, childFlowRef(node), childFlowRef(source))
+}
+
+// childFlowRef returns the child-flow reference a node carries in
+// data.childFlow ("" when unset).
+func childFlowRef(n nodestore.NodeInterface) string {
+	return nodebase.StringOf(n.GetData()["childFlow"])
+}
+
+// sameChildFlow reports whether two child-flow references denote the
+// same flow. References may be child-flow ids or labels (the importer
+// stores labels, the editor ids); flowRefMatches resolves both forms
+// through view.childFlows. Two empty references match — untyped
+// single-flow workflows share the default scope — while empty never
+// matches a named flow.
+func sameChildFlow(w nodestore.WorkflowInterface, a, b string) bool {
+	if a == "" || b == "" {
+		return a == b
+	}
+	return flowRefMatches(w, a, b)
 }
 
 // metadataFlag reports whether the payload's metadata carries a true

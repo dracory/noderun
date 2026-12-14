@@ -210,6 +210,15 @@ func expandComponentInstances(srcNodes []nodestore.NodeInterface, edges []nodest
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		// Subflow interiors have no tab of their own: stamp the
+		// instance's child flow onto every expanded inner node so
+		// flow-scoped event routing (catch/status/complete) and
+		// disabled checks resolve the tab the instance sits on.
+		if flow := nodebase.StringOf(n.GetData()["childFlow"]); flow != "" {
+			for _, inner := range inst.nodes {
+				inner.GetData()["childFlow"] = flow
+			}
+		}
 		instances[n.GetID()] = inst
 		outNodes = append(outNodes, inst.nodes...)
 		outEdges = append(outEdges, inst.edges...)
