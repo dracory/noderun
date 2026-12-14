@@ -36,6 +36,12 @@ type contextValueBackend interface {
 // seams.
 type EntityContextStore struct {
 	backend contextValueBackend
+	// mem overlays values that cannot be represented as JSON (e.g.
+	// goja function exports installed by startup nodes). They stay
+	// readable at runtime — latest write wins over any persisted
+	// value under the same key — but are never written to disk;
+	// boot-time nodes re-constitute them on every start.
+	mem nodebase.ContextStore
 }
 
 // NewEntityContextStore creates a persistent context store when the
@@ -54,7 +60,7 @@ func NewEntityContextStore(store nodestore.StoreInterface) (*EntityContextStore,
 }
 
 func newEntityContextStore(backend contextValueBackend) *EntityContextStore {
-	return &EntityContextStore{backend: backend}
+	return &EntityContextStore{backend: backend, mem: nodebase.NewMemoryContextStore()}
 }
 
 // ConfigureEntityContextStore resolves store as a persistent context
@@ -93,6 +99,11 @@ func contextWorkflowID(scope, scopeID string) string {
 // shapes as the JSON-normalizing in-memory store (objects as
 // map[string]interface{}, arrays as []interface{}, numbers as float64).
 func (s *EntityContextStore) GetContext(scope, scopeID, key string) (interface{}, bool, error) {
+	// The overlay is checked first: an unpersistable write is always
+	// newer than any persisted value it shadowed.
+	if v, ok, err := s.mem.GetContext(scope, scopeID, key); err != nil || ok {
+		return v, ok, err
+	}
 	raw, ok, err := s.backend.ContextValueGet(context.Background(), scope, scopeID, key)
 	if err != nil || !ok {
 		return nil, ok, err
@@ -110,19 +121,29 @@ func (s *EntityContextStore) GetContext(scope, scopeID, key string) (interface{}
 func (s *EntityContextStore) SetContext(scope, scopeID, key string, value interface{}) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
-		return fmt.Errorf("entity context store: encode %s/%s key %q: %w", scope, scopeID, key, err)
+		return s.mem.SetContext(scope, scopeID, key, value)
 	}
-	return s.backend.ContextValueSet(context.Background(), contextWorkflowID(scope, scopeID), scope, scopeID, key, string(raw))
+	if err := s.backend.ContextValueSet(context.Background(), contextWorkflowID(scope, scopeID), scope, scopeID, key, string(raw)); err != nil {
+		return err
+	}
+	// A persisted write supersedes any earlier unpersistable value.
+	return s.mem.DeleteContext(scope, scopeID, key)
 }
 
 // DeleteContext implements nodebase.ContextStore.
 func (s *EntityContextStore) DeleteContext(scope, scopeID, key string) error {
-	return s.backend.ContextValueDelete(context.Background(), scope, scopeID, key)
+	if err := s.backend.ContextValueDelete(context.Background(), scope, scopeID, key); err != nil {
+		return err
+	}
+	return s.mem.DeleteContext(scope, scopeID, key)
 }
 
 // DeleteContextScope implements nodebase.ContextStore.
 func (s *EntityContextStore) DeleteContextScope(scope, scopeID string) error {
-	return s.backend.ContextValueDeleteScope(context.Background(), scope, scopeID)
+	if err := s.backend.ContextValueDeleteScope(context.Background(), scope, scopeID); err != nil {
+		return err
+	}
+	return s.mem.DeleteContextScope(scope, scopeID)
 }
 
 // ContextKeys implements nodebase.ContextStore.
@@ -131,8 +152,20 @@ func (s *EntityContextStore) ContextKeys(scope, scopeID string) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(keys)
-	return keys, nil
+	memKeys, err := s.mem.ContextKeys(scope, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{}, len(keys)+len(memKeys))
+	merged := make([]string, 0, len(keys)+len(memKeys))
+	for _, k := range append(keys, memKeys...) {
+		if _, dup := seen[k]; !dup {
+			seen[k] = struct{}{}
+			merged = append(merged, k)
+		}
+	}
+	sort.Strings(merged)
+	return merged, nil
 }
 
 var _ nodebase.ContextStore = (*EntityContextStore)(nil)

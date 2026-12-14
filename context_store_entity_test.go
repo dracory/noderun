@@ -132,8 +132,82 @@ func TestEntityContextStoreJSONNormalizationAndKeys(t *testing.T) {
 		t.Fatalf("deleted key readable: ok=%v err=%v", ok, err)
 	}
 
-	if err := store.SetContext(nodebase.ContextScopeFlow, "wf-a", "bad", func() {}); err == nil {
-		t.Fatal("expected JSON encoding error for function value")
+	// Non-JSON-serializable values (goja function exports installed by
+	// startup nodes) are kept in the in-memory overlay: readable at
+	// runtime, never written to the durable backend.
+	fn := func() {}
+	if err := store.SetContext(nodebase.ContextScopeGlobal, "", "bcrypt", fn); err != nil {
+		t.Fatalf("func value must not error: %v", err)
+	}
+	if _, ok, err := store.GetContext(nodebase.ContextScopeGlobal, "", "bcrypt"); err != nil || !ok {
+		t.Fatalf("func value not readable: ok=%v err=%v", ok, err)
+	}
+	if _, ok := backend.values[contextValueFakeKey(nodebase.ContextScopeGlobal, "", "bcrypt")]; ok {
+		t.Fatal("func value must not reach the durable backend")
+	}
+}
+
+// TestEntityContextStoreUnpersistableOverlay covers the overlay
+// semantics: latest write wins across the durable/volatile boundary,
+// deletes clear both tiers, and keys merge.
+func TestEntityContextStoreUnpersistableOverlay(t *testing.T) {
+	backend := newFakeContextValueBackend()
+	store := newEntityContextStore(backend)
+
+	// Persisted value, then shadowed by an unpersistable one.
+	if err := store.SetContext(nodebase.ContextScopeGlobal, "", "k", "durable"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetContext(nodebase.ContextScopeGlobal, "", "k", func() {}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := store.GetContext(nodebase.ContextScopeGlobal, "", "k")
+	if err != nil || !ok {
+		t.Fatalf("get: ok=%v err=%v", ok, err)
+	}
+	if _, isFunc := got.(func()); !isFunc {
+		t.Fatalf("overlay did not shadow persisted value: %#v", got)
+	}
+
+	// A later serializable write supersedes the overlay entry.
+	if err := store.SetContext(nodebase.ContextScopeGlobal, "", "k", "back"); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err = store.GetContext(nodebase.ContextScopeGlobal, "", "k")
+	if err != nil || !ok || got != "back" {
+		t.Fatalf("persisted write did not supersede overlay: got=%#v ok=%v err=%v", got, ok, err)
+	}
+
+	// Keys merge both tiers.
+	if err := store.SetContext(nodebase.ContextScopeGlobal, "", "fn", func() {}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := store.ContextKeys(nodebase.ContextScopeGlobal, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(keys, []string{"fn", "k"}) {
+		t.Fatalf("merged keys: %v", keys)
+	}
+
+	// Delete clears both tiers.
+	if err := store.DeleteContext(nodebase.ContextScopeGlobal, "", "fn"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := store.GetContext(nodebase.ContextScopeGlobal, "", "fn"); ok {
+		t.Fatal("deleted overlay key still readable")
+	}
+	if err := store.SetContext(nodebase.ContextScopeGlobal, "", "fn2", func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteContextScope(nodebase.ContextScopeGlobal, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := store.GetContext(nodebase.ContextScopeGlobal, "", "fn2"); ok {
+		t.Fatal("scope delete left overlay key behind")
+	}
+	if _, ok, _ := store.GetContext(nodebase.ContextScopeGlobal, "", "k"); ok {
+		t.Fatal("scope delete left persisted key behind")
 	}
 }
 
