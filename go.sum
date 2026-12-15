@@ -76,6 +76,8 @@ github.com/dracory/nodebase v0.21.1 h1:ZUbmtFsJfGlMbUwMmm3hDJ5tKXjiv3rjWZE1wfKHV
 github.com/dracory/nodebase v0.21.1/go.mod h1:oJt27hLq4lXhzOS4VV51+sh8D9iV+fMJzu3PgbP5KN0=
 github.com/dracory/nodebase v0.22.0 h1:WpntdsdAj6Np/ow75BrAWY4E2Kh/TrJCKsnxXqSxu48=
 github.com/dracory/nodebase v0.22.0/go.mod h1:mEI7PPBlZJwArJAbq9hG6K/9gTviRvTv/l7kOJ9qGBU=
+github.com/dracory/nodebase v0.24.0 h1:ylBW/MRO9NXfoDqWzaLfR7Psb9Fb7IAwp8vlA6GskdA=
+github.com/dracory/nodebase v0.24.0/go.mod h1:Vg4HBLmfTrMparnuY9E+qEvSxpM83OWni03yea4c+C0=
 github.com/dracory/nodestore v0.18.0 h1:6HkNg5OaprqpHSkCSBwm+HEEZ1jbSu8BsWueTHOwZ30=
 github.com/dracory/nodestore v0.18.0/go.mod h1:FVv2zQsj1PRFLTeVqm5kH4P/KTgRH9f8rxhJ0epb/+k=
 github.com/dracory/nodestore v0.19.0 h1:JUWAdgwPFwbdRCq18C1nW+dfe2Vbl7YqOEbyxLSyMvQ=
