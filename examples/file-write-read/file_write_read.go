@@ -12,14 +12,14 @@ import (
 	_ "github.com/dracory/nodebase/file"
 	_ "github.com/dracory/nodebase/filein"
 	_ "github.com/dracory/nodebase/inject"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 )
 
 const workflowID = "file-write-read"
 
 func run() error {
-	path := filepath.Join(os.TempDir(), "noderun-example-file-write-read", "greeting.txt")
+	path := filepath.Join(os.TempDir(), "noderunner-example-file-write-read", "greeting.txt")
 	defer func() { _ = os.RemoveAll(filepath.Dir(path)) }()
 
 	workflow := fileWriteReadWorkflow(path)

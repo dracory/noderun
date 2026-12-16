@@ -1,6 +1,6 @@
 # Split Join
 
-A `noderun` workflow demonstrating message sequences with the split and join nodes:
+A `noderunner` workflow demonstrating message sequences with the split and join nodes:
 
 ```text
                     ┌─→ debug (each item)
@@ -14,7 +14,7 @@ expands it into a sequence of three messages, each carrying `parts` metadata
 other feeds the join node, which buffers the sequence until all three parts
 arrive and reassembles the original array.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/split-join

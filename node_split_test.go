@@ -2,7 +2,7 @@ package noderunner_test
 
 import (
 	"context"
-	. "github.com/dracory/noderun"
+	. "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 	"testing"
 	"time"

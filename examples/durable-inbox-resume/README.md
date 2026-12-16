@@ -1,6 +1,6 @@
 # Durable Inbox Resume
 
-A `noderun` workflow demonstrating at-least-once delivery across a
+A `noderunner` workflow demonstrating at-least-once delivery across a
 stop/restart:
 
 ```text
@@ -26,7 +26,7 @@ Things to notice:
 - `NewNeatInboxStore(db)` is the sqlite-backed store; here both runs
   share one database file, which is what makes the row "survive".
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/durable-inbox-resume

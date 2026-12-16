@@ -1,6 +1,6 @@
 # HTTP Endpoint
 
-A `noderun` workflow that serves a real HTTP endpoint:
+A `noderunner` workflow that serves a real HTTP endpoint:
 
 ```text
 httpTrigger (GET /hello) → template → httpResponse
@@ -29,7 +29,7 @@ Things to notice:
   `msg.statusCode` / `msg.headers` — they take precedence over the
   httpResponse node's config.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/http-endpoint

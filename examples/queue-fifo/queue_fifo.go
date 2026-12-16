@@ -11,14 +11,14 @@ import (
 	_ "github.com/dracory/nodebase/inject"
 	_ "github.com/dracory/nodebase/queue"
 	_ "github.com/dracory/nodebase/split"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 )
 
 const workflowID = "queue-fifo"
 
 func run() error {
-	dir, err := os.MkdirTemp("", "noderun-queue-fifo")
+	dir, err := os.MkdirTemp("", "noderunner-queue-fifo")
 	if err != nil {
 		return fmt.Errorf("temp dir: %w", err)
 	}

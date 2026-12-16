@@ -1,6 +1,6 @@
 # Partial Deploy
 
-A `noderun` workflow demonstrating `DeployWorkflowPartial` — Node-RED's
+A `noderunner` workflow demonstrating `DeployWorkflowPartial` — Node-RED's
 "modified nodes" deploy mode:
 
 ```text
@@ -25,7 +25,7 @@ Things to notice:
 - Per-node state and statuses survive for untouched nodes — only the
   dirty node IDs are activated.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/partial-deploy

@@ -1,7 +1,7 @@
 package noderunner_test
 
 import (
-	. "github.com/dracory/noderun"
+	. "github.com/dracory/noderunner"
 	"strings"
 	"testing"
 	"time"
@@ -124,12 +124,12 @@ func TestInjectSpec(t *testing.T) {
 
 		// upstream title includes the trailing space — kept verbatim.
 		s.it("inject value of environment variable ", func(t *testing.T) {
-			t.Setenv("NODERUN_SPEC_ENV", "seekrit")
+			t.Setenv("NODERUNNER_SPEC_ENV", "seekrit")
 			wf := &Workflow{
 				ID: "spec-inject-env",
 				Nodes: []Node{
 					{ID: "inj", Type: "inject", Data: map[string]interface{}{
-						"payload": "NODERUN_SPEC_ENV", "payloadType": "env", "once": true,
+						"payload": "NODERUNNER_SPEC_ENV", "payloadType": "env", "once": true,
 					}},
 					specDebugNode("dbg"),
 				},

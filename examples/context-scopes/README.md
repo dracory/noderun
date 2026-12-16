@@ -1,6 +1,6 @@
 # Context Scopes
 
-A `noderun` workflow demonstrating the three message-passing context
+A `noderunner` workflow demonstrating the three message-passing context
 scopes available to function-node JavaScript:
 
 ```text
@@ -32,7 +32,7 @@ Things to notice:
 - The same `{{flow.X}}`, `{{global.X}}` and `{{env.X}}` values are also
   reachable from template nodes — see `examples/template-message`.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/context-scopes

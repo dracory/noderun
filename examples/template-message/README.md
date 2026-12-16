@@ -1,6 +1,6 @@
 # Template Message
 
-A `noderun` workflow demonstrating the template node:
+A `noderunner` workflow demonstrating the template node:
 
 ```text
 inject (JSON object) → template (mustache) → debug
@@ -14,7 +14,7 @@ writes the rendered string back to `msg.payload`.
 Things to notice:
 
 - `syntax: "mustache"` is the default — Node-RED parity. The node also
-  supports `gotemplate` (a `noderun` extension rendering Go
+  supports `gotemplate` (a `noderunner` extension rendering Go
   `text/template` against `msg.payload`) and `plain` (no substitution).
 - The mustache context is the **whole message**, not just the payload:
   `{{payload.name}}` drills into the payload object, while metadata like
@@ -25,7 +25,7 @@ Things to notice:
   `msg.payload` by default, but any `msg.*` path or a flow/global context
   key works.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/template-message

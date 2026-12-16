@@ -41,7 +41,7 @@ var productionSQLImports = map[string]bool{
 
 // TestProductionFilesDoNotUseRawSQL guards GOD's 2026-11-29 ruling:
 // production persistence belongs behind neat/entitystore seams, not hand-written
-// SQL or database/sql plumbing in noderun.
+// SQL or database/sql plumbing in noderunner.
 func TestProductionFilesDoNotUseRawSQL(t *testing.T) {
 	var files []string
 	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {

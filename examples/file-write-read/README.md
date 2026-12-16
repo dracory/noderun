@@ -1,6 +1,6 @@
 # File Write Read
 
-A `noderun` workflow that writes a file and reads it back in one flow:
+A `noderunner` workflow that writes a file and reads it back in one flow:
 
 ```text
 inject "Hello file!" → file (write) → fileIn (read) → debug
@@ -22,7 +22,7 @@ Things to notice:
 - The reader's `format` option selects how file contents land in
   `msg.payload` (text by default).
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/file-write-read

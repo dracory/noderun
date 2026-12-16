@@ -1,4 +1,4 @@
-module github.com/dracory/noderun
+module github.com/dracory/noderunner
 
 go 1.27.0
 

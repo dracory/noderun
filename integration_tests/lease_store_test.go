@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	"github.com/dracory/nodestore"
 )
 

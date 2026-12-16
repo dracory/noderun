@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	. "github.com/dracory/noderun"
+	. "github.com/dracory/noderunner"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"

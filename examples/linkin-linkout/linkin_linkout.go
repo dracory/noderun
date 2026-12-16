@@ -11,7 +11,7 @@ import (
 	_ "github.com/dracory/nodebase/inject"
 	_ "github.com/dracory/nodebase/linkin"
 	_ "github.com/dracory/nodebase/linkout"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 )
 

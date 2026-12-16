@@ -12,7 +12,7 @@ import (
 	_ "github.com/dracory/nodebase/debug"
 	_ "github.com/dracory/nodebase/delay"
 	_ "github.com/dracory/nodebase/inject"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 	_ "modernc.org/sqlite"
 )
@@ -20,7 +20,7 @@ import (
 const workflowID = "durable-inbox-resume"
 
 func run() error {
-	dir, err := os.MkdirTemp("", "noderun-durable-inbox")
+	dir, err := os.MkdirTemp("", "noderunner-durable-inbox")
 	if err != nil {
 		return fmt.Errorf("temp dir: %w", err)
 	}

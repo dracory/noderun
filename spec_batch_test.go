@@ -1,7 +1,7 @@
 package noderunner_test
 
 import (
-	. "github.com/dracory/noderun"
+	. "github.com/dracory/noderunner"
 	"testing"
 )
 

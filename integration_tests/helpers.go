@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/dracory/entitystore"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	"github.com/dracory/nodestore"
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/lib/pq"
@@ -109,7 +109,7 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-// testDatabaseDSN resolves the driver, DSN and noderun dialect for one
+// testDatabaseDSN resolves the driver, DSN and noderunner dialect for one
 // test database kind. Environment variables override the defaults.
 func testDatabaseDSN(t *testing.T, kind string) (driver, dsn, dialect string) {
 	switch kind {

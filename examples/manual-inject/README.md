@@ -1,6 +1,6 @@
 # Manual Inject
 
-A minimal `noderun` workflow demonstrating manual injection:
+A minimal `noderunner` workflow demonstrating manual injection:
 
 ```text
 inject → debug
@@ -11,7 +11,7 @@ Unlike the `hello-world` example, the inject node is configured with
 deploys the workflow, calls `engine.FireInjectNode()`, and the debug node
 prints the injected payload to stdout.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/manual-inject

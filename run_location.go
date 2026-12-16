@@ -9,7 +9,7 @@ import (
 
 // Run-location operator seam (Phase 3). nodestore owns the atomic durable
 // transition (hold/release/retry/delete/move on both legacy inbox rows and
-// traveller journal-instance rows); this file is the noderun side: it
+// traveller journal-instance rows); this file is the noderunner side: it
 // exposes the store contract to the engine and reconciles the engine's
 // live, traversal-local inbox memory with the durable outcome — a release,
 // retry, or move produces a fresh 'pending' row that only starts flowing

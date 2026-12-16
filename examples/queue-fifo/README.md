@@ -1,6 +1,6 @@
 # Queue FIFO
 
-A `noderun` workflow demonstrating the engine-managed queue node — a
+A `noderunner` workflow demonstrating the engine-managed queue node — a
 durable, inspectable staging buffer with a hold/release gate:
 
 ```text
@@ -27,7 +27,7 @@ Things to notice:
 - `capacity` and `policy` (`block` / `drop-newest` / `drop-oldest` /
   `route-to-catch`) bound the queue — unbounded and blocking by default.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/queue-fifo

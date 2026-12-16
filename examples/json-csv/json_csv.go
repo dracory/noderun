@@ -10,7 +10,7 @@ import (
 	_ "github.com/dracory/nodebase/debug"
 	_ "github.com/dracory/nodebase/inject"
 	_ "github.com/dracory/nodebase/json"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 )
 

@@ -1,6 +1,6 @@
 # HTTP Request
 
-A `noderun` workflow demonstrating the `httpRequest` node — with the
+A `noderunner` workflow demonstrating the `httpRequest` node — with the
 engine itself serving the target endpoint, so nothing external is needed:
 
 ```text
@@ -25,7 +25,7 @@ Things to notice:
   probe confirms the trigger listener is bound — the inject must not
   race the listener, or the request would hit a port that isn't up yet.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/http-request

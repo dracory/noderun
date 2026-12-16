@@ -1,4 +1,4 @@
-# noderun
+# noderunner
 
 The workflow engine for nodestore-based flows — deploys, runs, and
 stops workflows, entirely over `nodestore` interfaces.
@@ -43,7 +43,7 @@ The built-in node executors live in the separate `nodebase` package —
 they are engine-agnostic, written against the `NodeHost` contract
 they define. `WorkflowEngine` implements `NodeHost`: it passes itself
 to node factories and hosts any pack built on the same contract.
-Dependency direction: `noderun → nodebase → nodestore`.
+Dependency direction: `noderunner → nodebase → nodestore`.
 
 ## Contents
 

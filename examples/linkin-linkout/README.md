@@ -1,6 +1,6 @@
 # Link In Link Out
 
-A `noderun` workflow demonstrating virtual wires — messages that jump
+A `noderunner` workflow demonstrating virtual wires — messages that jump
 across the graph with no edge drawn:
 
 ```text
@@ -25,7 +25,7 @@ Things to notice:
   the message — the pair for subflow-style call/return flows (a
   `linkCall` node type also exists for that pattern).
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/linkin-linkout

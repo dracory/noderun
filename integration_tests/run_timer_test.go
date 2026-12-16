@@ -13,7 +13,7 @@ import (
 	"github.com/dracory/nodebase"
 	_ "github.com/dracory/nodebase/delay"
 	_ "github.com/dracory/nodebase/trigger"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	"github.com/dracory/nodestore"
 )
 

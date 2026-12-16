@@ -9,7 +9,7 @@ import (
 	_ "github.com/dracory/nodebase/inject"
 	_ "github.com/dracory/nodebase/join"
 	_ "github.com/dracory/nodebase/split"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 )
 

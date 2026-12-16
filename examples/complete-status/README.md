@@ -1,6 +1,6 @@
 # Complete Status
 
-A `noderun` workflow demonstrating the two lifecycle event nodes:
+A `noderunner` workflow demonstrating the two lifecycle event nodes:
 
 ```text
 inject → change → debug                 ← main branch
@@ -24,7 +24,7 @@ Observer messages carry recursion guards (`fromStatus` / `fromComplete`
 metadata), so observers cannot re-trigger themselves — and those same flags
 stop their traversal drains from re-firing complete nodes.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/complete-status

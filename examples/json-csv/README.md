@@ -1,6 +1,6 @@
 # JSON CSV
 
-A `noderun` workflow demonstrating the two structured-data parser nodes on
+A `noderunner` workflow demonstrating the two structured-data parser nodes on
 independent branches:
 
 ```text
@@ -24,7 +24,7 @@ Things to notice:
 - The debug node JSON-marshals non-string payloads for display, so both
   parsed structures print as canonical JSON.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/json-csv

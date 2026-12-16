@@ -3,7 +3,7 @@ package noderunner_test
 import (
 	"context"
 	"fmt"
-	. "github.com/dracory/noderun"
+	. "github.com/dracory/noderunner"
 	"net"
 	"strings"
 	"testing"

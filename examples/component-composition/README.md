@@ -1,6 +1,6 @@
 # Component Composition
 
-A `noderun` workflow demonstrating reusable components — one definition,
+A `noderunner` workflow demonstrating reusable components — one definition,
 two expanded instances:
 
 ```text
@@ -28,7 +28,7 @@ Things to notice:
   expanded nodes are capped (`maxExpandedNodes`) and recursion is
   rejected.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/component-composition

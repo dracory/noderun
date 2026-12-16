@@ -3,7 +3,7 @@ package noderunner_test
 import (
 	"context"
 	"github.com/dracory/nodebase"
-	. "github.com/dracory/noderun"
+	. "github.com/dracory/noderunner"
 	"strings"
 	"testing"
 )

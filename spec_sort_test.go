@@ -3,7 +3,7 @@ package noderunner_test
 import (
 	"context"
 	"encoding/json"
-	. "github.com/dracory/noderun"
+	. "github.com/dracory/noderunner"
 	"testing"
 	"time"
 )

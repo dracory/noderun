@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/dracory/nodebase"
-	. "github.com/dracory/noderun"
+	. "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 )
 

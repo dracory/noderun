@@ -3,7 +3,7 @@ package noderunner_test
 import (
 	"context"
 	function "github.com/dracory/nodebase/function"
-	. "github.com/dracory/noderun"
+	. "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 	"testing"
 	"time"
@@ -360,9 +360,9 @@ func TestFunctionNodeSandboxIsolation(t *testing.T) {
 
 	// env.get is the single deliberate host read (Node-RED parity for
 	// credentials — documented on FunctionNode). It must keep working.
-	t.Setenv("NODERUN_SANDBOX_PROBE", "probe-ok")
+	t.Setenv("NODERUNNER_SANDBOX_PROBE", "probe-ok")
 	out, err = runFunctionScript(t,
-		"msg.payload = env.get('NODERUN_SANDBOX_PROBE'); return msg;")
+		"msg.payload = env.get('NODERUNNER_SANDBOX_PROBE'); return msg;")
 	if err != nil {
 		t.Fatalf("env.get probe failed: %v", err)
 	}

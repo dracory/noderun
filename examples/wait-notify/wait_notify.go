@@ -13,7 +13,7 @@ import (
 	_ "github.com/dracory/nodebase/inject"
 	_ "github.com/dracory/nodebase/notify"
 	_ "github.com/dracory/nodebase/wait"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 	_ "modernc.org/sqlite"
 )
@@ -21,7 +21,7 @@ import (
 const workflowID = "wait-notify"
 
 func run() error {
-	dir, err := os.MkdirTemp("", "noderun-wait-notify")
+	dir, err := os.MkdirTemp("", "noderunner-wait-notify")
 	if err != nil {
 		return fmt.Errorf("temp dir: %w", err)
 	}

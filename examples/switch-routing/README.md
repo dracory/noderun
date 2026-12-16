@@ -1,6 +1,6 @@
 # Switch Routing
 
-A `noderun` workflow demonstrating conditional routing with the switch node:
+A `noderunner` workflow demonstrating conditional routing with the switch node:
 
 ```text
 inject (42) ──╮
@@ -13,7 +13,7 @@ The switch node routes messages above 30 to its first output and everything
 else to the otherwise port. Each branch formats the reading with a JSONata
 change rule, and both branches converge on one debug node printing to stdout.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/switch-routing

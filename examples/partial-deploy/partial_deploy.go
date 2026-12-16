@@ -11,7 +11,7 @@ import (
 	_ "github.com/dracory/nodebase/httpresponse"
 	_ "github.com/dracory/nodebase/httptrigger"
 	_ "github.com/dracory/nodebase/template"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	nodestore "github.com/dracory/nodestore"
 )
 

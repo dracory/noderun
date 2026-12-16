@@ -16,7 +16,7 @@ import (
 
 	"github.com/dracory/nodebase"
 	_ "github.com/dracory/nodebase/builtin"
-	noderunner "github.com/dracory/noderun"
+	noderunner "github.com/dracory/noderunner"
 	"github.com/dracory/nodestore"
 )
 

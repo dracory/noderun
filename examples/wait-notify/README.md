@@ -1,6 +1,6 @@
 # Wait Notify
 
-A `noderun` workflow demonstrating the distributed coordination pair —
+A `noderunner` workflow demonstrating the distributed coordination pair —
 one branch parks a message, another releases it:
 
 ```text
@@ -19,8 +19,8 @@ Things to notice:
   first, the count would be stored and the waiter would consume it
   immediately — a surviving waiter even resumes across engine restarts.
 - The engine needs stores wired explicitly — there is no in-memory
-  fallback: `engine.CoordinationStore = noderun.NewNeatCoordinationStore(db)`
-  and `engine.DurableInboxStore = noderun.NewNeatInboxStore(db)` over a
+  fallback: `engine.CoordinationStore = noderunner.NewNeatCoordinationStore(db)`
+  and `engine.DurableInboxStore = noderunner.NewNeatInboxStore(db)` over a
   sqlite database.
 - `signal` accepts a mustache template like `{{payload.id}}`, so the
   waiter's identity can come from the message. Keys are global —
@@ -32,7 +32,7 @@ Things to notice:
   cache; `mergeMode` on the wait side decides whether cached
   notification metadata overrides the waiting message's own fields.
 
-Run from the `noderun` module root:
+Run from the `noderunner` module root:
 
 ```bash
 go run ./examples/wait-notify

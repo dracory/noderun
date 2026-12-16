@@ -14,7 +14,7 @@ import (
 
 // contextValueBackend is the narrow serialized-storage surface the
 // persistent context adapter needs. nodestore.Store implements it
-// structurally; keeping the interface local means noderun depends on
+// structurally; keeping the interface local means noderunner depends on
 // the storage capability, not on a concrete storage revision.
 type contextValueBackend interface {
 	ContextValueGet(ctx context.Context, scope, scopeID, key string) (value string, ok bool, err error)
