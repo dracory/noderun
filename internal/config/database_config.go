@@ -143,7 +143,8 @@ func defaultConnectionFromEnv(env *envValidator, dataDir string) *databaseConnec
 		sslModeDefault = "verify-full"
 	}
 	sslMode := strings.TrimSpace(env.GetStringOrDefault(KEY_DEFAULT_DB_SSL_MODE, sslModeDefault))
-	if sslMode == "" {
+	// PostgreSQL keeps an empty result empty so lib/pq environment fallback still applies.
+	if sslMode == "" && driver == driverMySQL {
 		sslMode = sslModeDefault
 	}
 	if isSQLiteLike(driver) {
