@@ -366,3 +366,28 @@ func TestDatabasePasswordPreservesWhitespace(t *testing.T) {
 		t.Fatalf("password = %q, want trailing whitespace preserved", got)
 	}
 }
+
+func TestCLIOverridesUpdateDerivedAppURL(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	cfg, err := NewFromEnv(Overrides{Port: "8081"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetAppUrl(); got != "http://127.0.0.1:8081" {
+		t.Fatalf("AppUrl = %q, want CLI port", got)
+	}
+}
+
+func TestExplicitAppURLWinsOverCLIOverrides(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	t.Setenv(KEY_APP_URL, "https://flows.example.com")
+	cfg, err := NewFromEnv(Overrides{Port: "8081"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetAppUrl(); got != "https://flows.example.com" {
+		t.Fatalf("AppUrl = %q, want explicit URL", got)
+	}
+}

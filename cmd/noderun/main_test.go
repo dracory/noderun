@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,5 +88,14 @@ func TestResetPasswordRejectsEnvironmentHashOverride(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "admin-password")); !os.IsNotExist(err) {
 		t.Fatalf("password file should not be written, stat error %v", err)
+	}
+}
+
+func TestResolveDataDirDecodesEnvironmentValue(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "node run data")
+	encoded := base64.URLEncoding.EncodeToString([]byte(dir))
+	t.Setenv("NODERUN_DATA_DIR", "base64:"+encoded)
+	if got := resolveDataDir(""); got != dir {
+		t.Fatalf("resolveDataDir() = %q, want %q", got, dir)
 	}
 }

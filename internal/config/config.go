@@ -138,6 +138,7 @@ func NewFromEnv(overrides ...Overrides) (ConfigInterface, error) {
 	v := &envValidator{}
 	cfg := &configImplementation{}
 
+	appURLConfigured := env.GetString(KEY_APP_URL) != ""
 	cfg.setAppConfig(appConfig(v))
 	cfg.setDatabaseConfig(databaseConfig(v, cfg.GetDataDir()))
 
@@ -153,6 +154,9 @@ func NewFromEnv(overrides ...Overrides) (ConfigInterface, error) {
 			cfg.SetDataDir(override.DataDir)
 			cfg.setDatabaseConfig(databaseConfig(v, cfg.GetDataDir()))
 		}
+	}
+	if !appURLConfigured {
+		cfg.SetAppUrl(defaultAppURL(cfg.GetAppHost(), cfg.GetAppPort(), cfg.GetTLSCertFile() != ""))
 	}
 
 	validateAppSettings(v, cfg)

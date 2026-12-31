@@ -33,10 +33,12 @@ go build -o noderun ./cmd/noderun
 ```bash
 docker build -t noderun .
 read -r -s -p 'New NodeRun admin password: ' ADMIN_PASSWORD; echo
+export ADMIN_PASSWORD
 docker run --rm -p 127.0.0.1:8080:8080 \
-  -e NODERUN_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+  -e NODERUN_ADMIN_PASSWORD \
   -v noderun-data:/home/nonroot/noderun \
   noderun
+unset ADMIN_PASSWORD
 ```
 
 The container listens on all container interfaces so Docker can forward the loopback-only host port. An admin password (or an existing password file in the volume) is required before it will start. Do not publish the plaintext HTTP port beyond loopback unless a TLS-terminating reverse proxy or NodeRun TLS configuration protects remote login and session cookies.
@@ -96,7 +98,7 @@ Configuration precedence is:
 | `NODERUN_DATA_DIR` | OS user data directory | Data directory (`--data-dir` overrides) |
 | `NODERUN_CREDENTIALS_KEY` | generated locally | 32-byte credential key as hex, base64, or raw bytes |
 | `NODERUN_ADMIN_PASSWORD` | unset | Initial password only when no password file exists |
-| `NODERUN_ADMIN_PASSWORD_HASH` | unset | Bcrypt password hash override |
+| `NODERUN_ADMIN_PASSWORD_HASH` | unset | Bcrypt password hash override; use single quotes in `.env` |
 | `NODERUN_TRUST_PROXY` | `false` | Trust sanitized `X-Forwarded-For`/`X-Forwarded-Proto` from a reverse proxy |
 | `NODERUN_TLS_CERT_FILE` | unset | TLS certificate chain file; requires key file |
 | `NODERUN_TLS_KEY_FILE` | unset | TLS private key file; requires certificate file |
