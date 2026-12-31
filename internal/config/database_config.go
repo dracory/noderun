@@ -137,7 +137,7 @@ func defaultConnectionFromEnv(env *envValidator, dataDir string) *databaseConnec
 	timezone := env.GetStringOrDefault(KEY_DEFAULT_DB_TIMEZONE, "UTC")
 
 	// SSL mode default for non-SQLite drivers
-	sslMode := env.GetStringOrDefault(KEY_DEFAULT_DB_SSL_MODE, "require")
+	sslMode := env.GetStringOrDefault(KEY_DEFAULT_DB_SSL_MODE, "verify-full")
 	if isSQLiteLike(driver) {
 		sslMode = ""
 	}

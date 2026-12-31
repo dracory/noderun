@@ -16,7 +16,7 @@ func clearConfigEnv(t *testing.T) {
 		KEY_APP_HOST, KEY_APP_PORT, KEY_APP_ENVIRONMENT, KEY_APP_NAME, KEY_APP_URL, KEY_APP_DEBUG,
 		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH, KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE, KEY_TRUST_PROXY,
 		KEY_DEFAULT_DB_DRIVER, KEY_DEFAULT_DB_DATABASE, KEY_DEFAULT_DB_HOST, KEY_DEFAULT_DB_PORT,
-		KEY_DEFAULT_DB_USERNAME, KEY_DEFAULT_DB_PASSWORD, KEY_DEFAULT_DB_DSN,
+		KEY_DEFAULT_DB_USERNAME, KEY_DEFAULT_DB_PASSWORD, KEY_DEFAULT_DB_DSN, KEY_DEFAULT_DB_SSL_MODE,
 	} {
 		value, existed := os.LookupEnv(key)
 		if err := os.Unsetenv(key); err != nil {
@@ -309,17 +309,22 @@ func TestConnectionNeatConfigMySQLIPv6AndTimezone(t *testing.T) {
 	}
 }
 
-func TestConnectionNeatConfigMySQLRequireBuildsEncryptedDSN(t *testing.T) {
-	conn := &databaseConnectionSettings{
-		driver:   driverMySQL,
-		host:     "db.example.com",
-		port:     "3306",
-		database: "noderun",
-		username: "noderun",
-		password: "secret",
-		sslMode:  "require",
-		charset:  "utf8mb4",
-		timezone: "UTC",
+func TestConnectionNeatConfigMySQLDefaultBuildsVerifiedTLSDSN(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, driverMySQL)
+	t.Setenv(KEY_DEFAULT_DB_HOST, "db.example.com")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_USERNAME, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_PASSWORD, "secret")
+
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv() error = %v", err)
+	}
+	conn := cfg.GetDatabaseConnectionByName(defaultConnectionName)
+	if conn.GetSSLMode() != "verify-full" {
+		t.Fatalf("SSL mode = %q, want verify-full", conn.GetSSLMode())
 	}
 
 	neatConfig := connectionNeatConfig(conn)
@@ -327,8 +332,8 @@ func TestConnectionNeatConfigMySQLRequireBuildsEncryptedDSN(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildDSN() error = %v", err)
 	}
-	if !strings.Contains(dsn, "tls=skip-verify") {
-		t.Fatalf("MySQL DSN %q does not require TLS", dsn)
+	if !strings.Contains(dsn, "tls=true") {
+		t.Fatalf("MySQL DSN %q does not require verified TLS", dsn)
 	}
 }
 
