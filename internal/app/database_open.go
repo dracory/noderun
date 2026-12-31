@@ -8,6 +8,7 @@ import (
 	neatdatabase "github.com/dracory/neat/database"
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/lib/pq"
+	_ "github.com/tursodatabase/libsql-client-go/libsql"
 	_ "modernc.org/sqlite"
 )
 

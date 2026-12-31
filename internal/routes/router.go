@@ -32,7 +32,6 @@ func skipWebsocket(name string, middleware rtr.MiddlewareInterface) rtr.Middlewa
 func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 	middlewares := []rtr.MiddlewareInterface{
 		skipWebsocket("Compress", rtrMiddleware.CompressMiddleware(5, "text/html", "text/css", "text/javascript", "application/javascript", "application/json")),
-		rtrMiddleware.GetHead(),
 	}
 
 	if app.GetConfig() != nil && !app.GetConfig().IsEnvTesting() {

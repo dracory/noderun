@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dracory/env"
@@ -178,5 +179,51 @@ func TestNewFromEnvPreservesInitialPasswordWhitespace(t *testing.T) {
 	}
 	if cfg.GetAdminPassword() != " secret passphrase " {
 		t.Fatalf("admin password = %q, want exact whitespace preserved", cfg.GetAdminPassword())
+	}
+}
+
+func TestInMemorySQLiteDisablesConnectionExpiry(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "sqlite")
+	t.Setenv("DB_DATABASE", ":memory:")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := cfg.GetDatabaseConnectionByName("default")
+	if conn.GetConnMaxLifetimeSeconds() != 0 || conn.GetConnMaxIdleTimeSeconds() != 0 {
+		t.Fatalf("in-memory sqlite expiry = (%d,%d), want zero", conn.GetConnMaxLifetimeSeconds(), conn.GetConnMaxIdleTimeSeconds())
+	}
+	if conn.GetMaxOpenConns() != 1 || conn.GetMaxIdleConns() != 1 {
+		t.Fatalf("in-memory sqlite pool = (%d,%d), want single connection", conn.GetMaxOpenConns(), conn.GetMaxIdleConns())
+	}
+}
+
+func TestUnsupportedDriverFailsValidation(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "mssql")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), "DB_DRIVER") {
+		t.Fatalf("NewFromEnv error = %v, want DB_DRIVER validation", err)
+	}
+}
+
+func TestNetworkDatabaseDsnSkipsHostUserValidation(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "postgres")
+	t.Setenv("DB_DSN", "postgres://user:pass@db.example:5432/noderun?sslmode=require")
+	if _, err := NewFromEnv(); err != nil {
+		t.Fatalf("NewFromEnv with DSN error = %v", err)
+	}
+}
+
+func TestTursoRequiresDatabaseOrDsn(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "turso")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), "DB_DATABASE") {
+		t.Fatalf("NewFromEnv error = %v, want DB_DATABASE validation", err)
 	}
 }
