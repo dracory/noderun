@@ -391,3 +391,16 @@ func TestExplicitAppURLWinsOverCLIOverrides(t *testing.T) {
 		t.Fatalf("AppUrl = %q, want explicit URL", got)
 	}
 }
+
+func TestEncodedAdminPasswordIsDecoded(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	t.Setenv(KEY_ADMIN_PASSWORD, "base64:cGFzc3dvcmQgd2l0aCBzcGFjZSA=")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetAdminPassword(); got != "password with space " {
+		t.Fatalf("admin password = %q, want decoded whitespace-preserving value", got)
+	}
+}

@@ -459,7 +459,7 @@ func (m *Manager) createSession(w http.ResponseWriter, r *http.Request) (string,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   m.secureCookie(r),
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 		Expires:  s.expiresAt,
 	})
 	return id, s, nil
