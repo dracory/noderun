@@ -36,10 +36,12 @@ jobs:
           go-version: '1.27.x'
           cache: true
       - name: enforce minimum release version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           python3 - <<'PY'
-          import re, sys
-          tag = "${{ github.ref_name }}"
+          import os, re, sys
+          tag = os.environ["RELEASE_TAG"]
           m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", tag)
           if not m:
               sys.exit(f"release tag {tag!r} is not semantic versioning")
@@ -76,4 +78,5 @@ jobs:
       - name: create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: gh release create "${{ github.ref_name }}" artifacts/* --generate-notes

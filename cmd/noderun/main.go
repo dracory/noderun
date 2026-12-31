@@ -104,7 +104,7 @@ func runResetPassword(args []string, stdin *os.File, stdout, stderr io.Writer) i
 		_, _ = fmt.Fprintln(stderr, "noderun reset-password:", err)
 		return 1
 	}
-	_, _ = fmt.Fprintln(stdout, "admin password updated")
+	_, _ = fmt.Fprintln(stdout, "admin password updated; restart NodeRun for the new password to take effect")
 	return 0
 }
 
@@ -173,6 +173,10 @@ func runServer(overrides config.Overrides) error {
 	server := &http.Server{Handler: routes.Router(a)}
 	serveErr := make(chan error, 1)
 	go func() {
+		if cfg.GetTLSCertFile() != "" {
+			serveErr <- server.ServeTLS(listener, cfg.GetTLSCertFile(), cfg.GetTLSKeyFile())
+			return
+		}
 		serveErr <- server.Serve(listener)
 	}()
 
@@ -180,7 +184,10 @@ func runServer(overrides config.Overrides) error {
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigs)
 
-	a.GetLogger().Info("noderun started", "version", config.Version, "url", cfg.GetAppUrl(), "listen", listener.Addr().String())
+	a.GetLogger().Info("noderun started", "version", config.Version, "url", cfg.GetAppUrl(), "listen", listener.Addr().String(), "tls", cfg.GetTLSCertFile() != "")
+	if cfg.GetTLSCertFile() == "" && !auth.IsLoopbackHost(cfg.GetAppHost()) {
+		a.GetLogger().Warn("plaintext HTTP on a non-loopback listener; use TLS or a TLS-terminating reverse proxy for remote access")
+	}
 
 	select {
 	case err := <-serveErr:
@@ -193,14 +200,20 @@ func runServer(overrides config.Overrides) error {
 
 	a.GetLogger().Info("shutdown signal received")
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		shutdownCancel()
-		return fmt.Errorf("stop HTTP server: %w", err)
-	}
+	shutdownErr := server.Shutdown(shutdownCtx)
 	shutdownCancel()
-
-	if err := a.ShutdownWorkflows(context.Background()); err != nil {
-		return fmt.Errorf("stop workflows: %w", err)
+	if shutdownErr != nil {
+		if err := server.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("close active HTTP connections: %w", err))
+		}
 	}
-	return nil
+
+	workflowErr := a.ShutdownWorkflows(context.Background())
+	if workflowErr != nil {
+		workflowErr = fmt.Errorf("stop workflows: %w", workflowErr)
+	}
+	if shutdownErr != nil {
+		shutdownErr = fmt.Errorf("stop HTTP server: %w", shutdownErr)
+	}
+	return errors.Join(shutdownErr, workflowErr)
 }

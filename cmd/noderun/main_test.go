@@ -47,7 +47,7 @@ func TestResetPasswordCommandReadsPipedPassword(t *testing.T) {
 	if err := bcrypt.CompareHashAndPassword(bytes.TrimSpace(raw), []byte("new-test-password")); err != nil {
 		t.Fatalf("stored hash does not match password: %v", err)
 	}
-	if !strings.Contains(stdout.String(), "admin password updated") {
+	if !strings.Contains(stdout.String(), "restart NodeRun") {
 		t.Fatalf("unexpected stdout %q", stdout.String())
 	}
 }

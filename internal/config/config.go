@@ -47,6 +47,8 @@ type AppConfigInterface interface {
 	GetCredentialsKey() string
 	GetAdminPassword() string
 	GetAdminPasswordHash() string
+	GetTLSCertFile() string
+	GetTLSKeyFile() string
 
 	IsEnvDevelopment() bool
 	IsEnvLocal() bool
@@ -97,6 +99,8 @@ type configImplementation struct {
 	credentialsKey  string
 	adminPassword   string
 	adminPasswdHash string
+	tlsCertFile     string
+	tlsKeyFile      string
 
 	databaseConnections map[string]DatabaseConnectionConfigInterface
 }
@@ -153,6 +157,8 @@ func (c *configImplementation) setAppConfig(s appSettings) {
 	c.credentialsKey = s.credentialsKey
 	c.adminPassword = s.adminPassword
 	c.adminPasswdHash = s.adminPasswdHash
+	c.tlsCertFile = s.tlsCertFile
+	c.tlsKeyFile = s.tlsKeyFile
 }
 
 // SetAppName sets the application name.
@@ -205,6 +211,12 @@ func (c *configImplementation) GetAdminPassword() string { return c.adminPasswor
 
 // GetAdminPasswordHash returns the admin password hash override.
 func (c *configImplementation) GetAdminPasswordHash() string { return c.adminPasswdHash }
+
+// GetTLSCertFile returns the optional TLS certificate file.
+func (c *configImplementation) GetTLSCertFile() string { return c.tlsCertFile }
+
+// GetTLSKeyFile returns the optional TLS private key file.
+func (c *configImplementation) GetTLSKeyFile() string { return c.tlsKeyFile }
 
 // IsEnvDevelopment reports whether the environment is development.
 func (c *configImplementation) IsEnvDevelopment() bool {

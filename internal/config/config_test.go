@@ -12,7 +12,7 @@ func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		KEY_APP_HOST, KEY_APP_PORT, KEY_APP_ENVIRONMENT, KEY_APP_NAME, KEY_APP_URL, KEY_APP_DEBUG,
-		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH,
+		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH, KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE,
 		KEY_DEFAULT_DB_DRIVER, KEY_DEFAULT_DB_DATABASE, KEY_DEFAULT_DB_HOST, KEY_DEFAULT_DB_PORT,
 		KEY_DEFAULT_DB_USERNAME, KEY_DEFAULT_DB_PASSWORD, KEY_DEFAULT_DB_DSN,
 	} {
@@ -166,5 +166,50 @@ func TestNewFromEnvPostgresMissingConnectionDetails(t *testing.T) {
 	}
 	if len(verr.Errors()) < 2 {
 		t.Errorf("expected at least 2 validation errors for postgres, got %d", len(verr.Errors()))
+	}
+}
+
+func TestNewFromEnvPreservesInitialPasswordWhitespace(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_ADMIN_PASSWORD, " secret passphrase ")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv() failed: %v", err)
+	}
+	if cfg.GetAdminPassword() != " secret passphrase " {
+		t.Fatalf("admin password = %q, want exact whitespace preserved", cfg.GetAdminPassword())
+	}
+}
+
+func TestNewFromEnvTLSConfig(t *testing.T) {
+	clearConfigEnv(t)
+	dir := t.TempDir()
+	cert := filepath.Join(dir, "cert.pem")
+	key := filepath.Join(dir, "key.pem")
+	for _, path := range []string{cert, key} {
+		if err := os.WriteFile(path, []byte("test"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(KEY_TLS_CERT_FILE, cert)
+	t.Setenv(KEY_TLS_KEY_FILE, key)
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv() failed: %v", err)
+	}
+	if cfg.GetTLSCertFile() != cert || cfg.GetTLSKeyFile() != key {
+		t.Fatalf("unexpected TLS files %q %q", cfg.GetTLSCertFile(), cfg.GetTLSKeyFile())
+	}
+	if cfg.GetAppUrl() != "https://127.0.0.1:8080" {
+		t.Fatalf("app url = %q, want https default", cfg.GetAppUrl())
+	}
+}
+
+func TestNewFromEnvRejectsPartialTLSConfig(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_TLS_CERT_FILE, filepath.Join(t.TempDir(), "cert.pem"))
+	_, err := NewFromEnv()
+	if err == nil {
+		t.Fatal("NewFromEnv() should fail when only one TLS file is set")
 	}
 }

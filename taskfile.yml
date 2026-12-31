@@ -43,4 +43,4 @@ tasks:
   clean:
     desc: Clean build artifacts
     cmds:
-      - rm -rf bin dist coverage.out *.db *.db-shm *.db-wal
+      - rm -rf bin dist coverage.out
