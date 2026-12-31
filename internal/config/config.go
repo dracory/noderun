@@ -1,6 +1,9 @@
 package config
 
 import (
+	"os"
+	"strings"
+
 	"github.com/dracory/env"
 )
 
@@ -14,6 +17,21 @@ type Overrides struct {
 	Port    string
 	DataDir string
 }
+
+// secretString preserves whitespace in plain secret values while retaining
+// the environment package's encoded value forms.
+func secretString(key string) string {
+	raw := os.Getenv(key)
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "base64:") || strings.HasPrefix(trimmed, "obfuscated:") {
+		return env.GetString(key)
+	}
+	return raw
+}
+
+// ============================================================================
+// Main Config Interface
+// ============================================================================
 
 // ConfigInterface defines the contract for application configuration.
 type ConfigInterface interface {

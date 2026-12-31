@@ -22,15 +22,16 @@ import (
 )
 
 const (
-	passwordFile     = "admin-password"
-	sessionCookie    = "noderun_session"
-	sessionLifetime  = 12 * time.Hour
-	maxLoginFailures = 5
-	loginWindow      = time.Minute
-	loginLockout     = time.Minute
-	minPasswordLen   = 8
-	maxSessions      = 1024
-	setupTokenFile   = "setup-token"
+	passwordFile      = "admin-password"
+	sessionCookie     = "noderun_session"
+	sessionLifetime   = 12 * time.Hour
+	maxLoginFailures  = 5
+	loginWindow       = time.Minute
+	loginLockout      = time.Minute
+	minPasswordLen    = 8
+	maxSessions       = 1024
+	maxAttemptClients = 1024
+	setupTokenFile    = "setup-token"
 )
 
 const (
@@ -524,12 +525,31 @@ func (m *Manager) loginLocked(ip string) bool {
 	return false
 }
 
+func (m *Manager) pruneLoginAttemptsLocked(now time.Time) {
+	for ip, a := range m.attempts {
+		kept := a.failures[:0]
+		for _, at := range a.failures {
+			if now.Sub(at) < loginWindow {
+				kept = append(kept, at)
+			}
+		}
+		a.failures = kept
+		if len(a.failures) == 0 && !now.Before(a.lockedUntil) {
+			delete(m.attempts, ip)
+		}
+	}
+}
+
 func (m *Manager) recordLoginFailure(ip string) {
 	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a := m.attempts[ip]
 	if a == nil {
+		m.pruneLoginAttemptsLocked(now)
+		if len(m.attempts) >= maxAttemptClients {
+			return
+		}
 		a = &loginAttempts{}
 		m.attempts[ip] = a
 	}

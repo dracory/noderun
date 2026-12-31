@@ -348,3 +348,21 @@ func TestInvalidTablePrefixFailsValidation(t *testing.T) {
 		t.Fatalf("NewFromEnv error = %v, want DB_PREFIX validation", err)
 	}
 }
+
+func TestDatabasePasswordPreservesWhitespace(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, "postgres")
+	t.Setenv(KEY_DEFAULT_DB_HOST, "localhost")
+	t.Setenv(KEY_DEFAULT_DB_PORT, "5432")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_USERNAME, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_PASSWORD, "secret ")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetDatabaseConnectionByName("default").GetPassword(); got != "secret " {
+		t.Fatalf("password = %q, want trailing whitespace preserved", got)
+	}
+}

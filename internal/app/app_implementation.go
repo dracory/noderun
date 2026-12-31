@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -118,6 +120,7 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	}
 
 	engine := noderunner.NewWorkflowEngine()
+	engine.RunnerID = instanceRunnerID(cfg)
 	engine.RunnerVersion = config.Version
 	admin, err := nodeadmin.New(nodeadmin.Options{
 		Store:            nodeStore,
@@ -168,23 +171,19 @@ func (r *appImplementation) Close() error {
 	return errors.Join(errs...)
 }
 
-// ShutdownWorkflows stops every workflow marked deployed in persistent storage
-// without clearing that flag, allowing nodeadmin to resume them on next start.
+// ShutdownWorkflows stops this process's running workflows without clearing
+// their persisted deployed flags, allowing nodeadmin to resume them on next start.
 func (r *appImplementation) ShutdownWorkflows(ctx context.Context) error {
 	if r == nil || r.workflowsStopped {
 		return nil
 	}
 	r.workflowsStopped = true
-	if r.nodeStore == nil || r.engine == nil {
+	if r.engine == nil {
 		return nil
 	}
-	workflows, err := r.nodeStore.WorkflowList(ctx, nodestore.WorkflowQuery())
-	if err != nil {
-		return fmt.Errorf("list deployed workflows: %w", err)
-	}
 	var errs []error
-	for _, workflow := range workflows {
-		if workflow == nil || !workflow.GetDeployed() {
+	for _, workflow := range r.engine.RunningWorkflows() {
+		if workflow == nil {
 			continue
 		}
 		if err := r.engine.StopWorkflow(workflow.GetID()); err != nil {
@@ -192,6 +191,16 @@ func (r *appImplementation) ShutdownWorkflows(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func instanceRunnerID(cfg config.ConfigInterface) string {
+	hostname, err := os.Hostname()
+	if err != nil || hostname == "" {
+		hostname = "unknown"
+	}
+	identity := hostname + "|" + cfg.GetAppHost() + "|" + cfg.GetAppPort()
+	sum := sha256.Sum256([]byte(identity))
+	return "noderun-" + hex.EncodeToString(sum[:12])
 }
 
 // GetConfig returns the application configuration.
