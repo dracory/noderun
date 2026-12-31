@@ -457,6 +457,14 @@ func (m *Manager) TrackWebsocket(sessionID string, conn net.Conn) func() {
 	if sessionID == "" || conn == nil {
 		return func() {}
 	}
+	validSession := func() bool {
+		s, ok := m.getSession(sessionID)
+		return ok && s.authenticated
+	}
+	if !validSession() {
+		_ = conn.Close()
+		return func() {}
+	}
 	m.wsMu.Lock()
 	set := m.websocks[sessionID]
 	if set == nil {
@@ -465,6 +473,17 @@ func (m *Manager) TrackWebsocket(sessionID string, conn net.Conn) func() {
 	}
 	set[conn] = struct{}{}
 	m.wsMu.Unlock()
+	if !validSession() {
+		m.wsMu.Lock()
+		if set := m.websocks[sessionID]; set != nil {
+			delete(set, conn)
+			if len(set) == 0 {
+				delete(m.websocks, sessionID)
+			}
+		}
+		m.wsMu.Unlock()
+		_ = conn.Close()
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -742,7 +761,11 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m.IsAuthenticated(r) {
-		http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
+		next := r.URL.Query().Get("next")
+		if r.Method == http.MethodPost {
+			next = r.FormValue("next")
+		}
+		http.Redirect(w, r, safeNext(next), http.StatusSeeOther)
 		return
 	}
 	_, s, err := m.ensureFormSession(w, r)

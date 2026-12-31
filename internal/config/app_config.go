@@ -25,7 +25,7 @@ func appConfig(env *envValidator) appSettings {
 		env:             env.GetStringOrDefault(KEY_APP_ENVIRONMENT, APP_ENVIRONMENT_LOCAL),
 		debug:           env.GetBool(KEY_APP_DEBUG),
 		dataDir:         dataDir,
-		credentialsKey:  env.GetString(KEY_CREDENTIALS_KEY),
+		credentialsKey:  secretString(KEY_CREDENTIALS_KEY),
 		adminPassword:   secretString(KEY_ADMIN_PASSWORD),
 		adminPasswdHash: env.GetString(KEY_ADMIN_PASSWORD_HASH),
 		tlsCertFile:     tlsCertFile,

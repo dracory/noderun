@@ -623,3 +623,37 @@ func TestAnonymousLoginFormUsesSeparateCookie(t *testing.T) {
 		t.Fatal("login form did not set its anonymous form cookie")
 	}
 }
+
+func TestTrackWebsocketRejectsRevokedSession(t *testing.T) {
+	m := newTestManager(t)
+	serverConn, clientConn := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+	m.TrackWebsocket("missing-session", serverConn)
+	m.wsMu.Lock()
+	tracked := len(m.websocks)
+	m.wsMu.Unlock()
+	if tracked != 0 {
+		t.Fatalf("revoked session tracked %d websocket groups", tracked)
+	}
+	_ = serverConn.Close()
+}
+
+func TestAuthenticatedLoginPostPreservesFormDestination(t *testing.T) {
+	m := newTestManager(t)
+	bootRec := httptest.NewRecorder()
+	bootReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	id, s, err := m.createSession(bootRec, bootReq, m.cookieName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.authenticated = true
+	form := url.Values{"next": {"/dashboard?tab=flows"}}
+	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: m.cookieName, Value: id})
+	rec := httptest.NewRecorder()
+	m.LoginHandler(rec, req)
+	if location := rec.Header().Get("Location"); location != "/dashboard?tab=flows" {
+		t.Fatalf("Location = %q, want form destination", location)
+	}
+}
