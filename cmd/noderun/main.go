@@ -178,7 +178,7 @@ func runServer(overrides config.Overrides) error {
 	}()
 
 	server := &http.Server{
-		Handler:           routes.Router(a),
+		Handler:           routes.CleanDuplicateSlashes(routes.Router(a)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)

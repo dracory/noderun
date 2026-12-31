@@ -145,8 +145,21 @@ func NewManager(opts Options) (*Manager, error) {
 }
 
 func validBcryptHash(hash string) bool {
-	if len(hash) != 60 {
+	if len(hash) != 60 || hash[0] != '$' || hash[1] != '2' || hash[3] != '$' || hash[6] != '$' {
 		return false
+	}
+	if hash[2] < 'a' || hash[2] > 'z' {
+		return false
+	}
+	for _, c := range hash[4:6] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	for _, c := range hash[7:] {
+		if c != '.' && c != '/' && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return false
+		}
 	}
 	_, err := bcrypt.Cost([]byte(hash))
 	return err == nil
@@ -272,6 +285,9 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 
 // ResetPassword validates, hashes, and persists a new admin password.
 func (m *Manager) ResetPassword(password string) error {
+	if strings.ContainsAny(password, "\r\n") {
+		return errors.New("password must not contain carriage returns or newlines")
+	}
 	if len(password) < minPasswordLen {
 		return fmt.Errorf("password must be at least %d characters", minPasswordLen)
 	}
@@ -434,6 +450,9 @@ func (m *Manager) createSession(w http.ResponseWriter, r *http.Request) (string,
 	for _, removedID := range removed {
 		m.closeSessionWebsockets(removedID)
 	}
+	time.AfterFunc(time.Until(s.expiresAt), func() {
+		m.closeSessionWebsockets(id)
+	})
 	http.SetCookie(w, &http.Cookie{
 		Name:     m.cookieName,
 		Value:    id,

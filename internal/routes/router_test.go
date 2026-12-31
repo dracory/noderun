@@ -171,3 +171,29 @@ func TestHeadMethodReachesCatchallUnchanged(t *testing.T) {
 		t.Fatalf("handler method = %q, want HEAD", got)
 	}
 }
+
+func TestGzipOnlyEncodingDropsDeflateOnlyRequests(t *testing.T) {
+	middleware := gzipOnlyEncoding()
+	handler := middleware.Execute(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Accept-Encoding"); got != "" {
+			t.Fatalf("Accept-Encoding = %q, want removed", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "deflate")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+}
+
+func TestGzipOnlyEncodingPreservesFractionalQuality(t *testing.T) {
+	middleware := gzipOnlyEncoding()
+	handler := middleware.Execute(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Accept-Encoding"); got != "gzip" {
+			t.Fatalf("Accept-Encoding = %q, want gzip", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "deflate, gzip;q=0.5")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+}

@@ -538,3 +538,25 @@ func TestFailedLoginClientRecordsAreBounded(t *testing.T) {
 		t.Fatalf("login attempt records = %d, want at most %d", count, maxAttemptClients)
 	}
 }
+
+func TestBcryptHashValidationRejectsInvalidPayloadCharacters(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !validBcryptHash(string(hash)) {
+		t.Fatal("generated bcrypt hash rejected")
+	}
+	mutated := []byte(string(hash))
+	mutated[20] = '!'
+	if validBcryptHash(string(mutated)) {
+		t.Fatal("hash with invalid payload character accepted")
+	}
+}
+
+func TestResetPasswordRejectsNewlines(t *testing.T) {
+	m := newTestManager(t)
+	if err := m.ResetPassword("password-with-newline\n"); err == nil {
+		t.Fatal("password containing newline accepted")
+	}
+}

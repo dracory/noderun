@@ -57,3 +57,34 @@ func TestDecodeKeyRejectsWrongSize(t *testing.T) {
 		t.Fatal("expected wrong-size key to fail")
 	}
 }
+
+func TestConcurrentCredentialKeyCreationReusesSingleKey(t *testing.T) {
+	dir := t.TempDir()
+	keys := make(chan []byte, 8)
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		go func() {
+			key, err := CredentialKey(dir, "")
+			if err != nil {
+				errs <- err
+				return
+			}
+			keys <- key
+		}()
+	}
+	var first []byte
+	for i := 0; i < 8; i++ {
+		select {
+		case err := <-errs:
+			t.Fatalf("CredentialKey failed: %v", err)
+		case key := <-keys:
+			if first == nil {
+				first = key
+				continue
+			}
+			if hex.EncodeToString(first) != hex.EncodeToString(key) {
+				t.Fatal("concurrent creation produced different keys")
+			}
+		}
+	}
+}

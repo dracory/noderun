@@ -46,17 +46,10 @@ func CredentialKey(dataDir, override string) ([]byte, error) {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
 	path := filepath.Join(dataDir, credentialKeyFile)
-	if raw, err := os.ReadFile(path); err == nil {
-		if err := os.Chmod(path, 0o600); err != nil {
-			return nil, fmt.Errorf("secure credential key permissions: %w", err)
-		}
-		key, err := DecodeKey(string(raw))
-		if err != nil {
-			return nil, fmt.Errorf("read credential key: %w", err)
-		}
+	if key, err := readKeyFile(path); err == nil {
 		return key, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("read credential key: %w", err)
+		return nil, err
 	}
 
 	key := make([]byte, 32)
@@ -64,16 +57,66 @@ func CredentialKey(dataDir, override string) ([]byte, error) {
 		return nil, fmt.Errorf("generate credential key: %w", err)
 	}
 	encoded := hex.EncodeToString(key) + "\n"
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("create credential key: %w", err)
-	}
-	if _, err := file.WriteString(encoded); err != nil {
-		_ = file.Close()
-		return nil, fmt.Errorf("write credential key: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return nil, fmt.Errorf("close credential key: %w", err)
+	if err := publishKeyFile(path, []byte(encoded)); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		loaded, loadErr := readKeyFile(path)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		return loaded, nil
 	}
 	return key, nil
+}
+
+func readKeyFile(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read credential key: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return nil, fmt.Errorf("secure credential key permissions: %w", err)
+	}
+	key, err := DecodeKey(string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("read credential key: %w", err)
+	}
+	return key, nil
+}
+
+func publishKeyFile(path string, encoded []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".credentials-key-*")
+	if err != nil {
+		return fmt.Errorf("create temporary credential key: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("secure temporary credential key: %w", err)
+	}
+	if _, err := tmp.Write(encoded); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write credential key: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync credential key: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close credential key: %w", err)
+	}
+	if err := os.Link(tmpPath, path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return err
+		}
+		return fmt.Errorf("publish credential key: %w", err)
+	}
+	return nil
 }
