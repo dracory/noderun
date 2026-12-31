@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -522,5 +523,18 @@ func TestExistingSetupTokenPermissionsAreTightened(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o600 {
 		t.Fatalf("setup token mode = %o, want 600", got)
+	}
+}
+
+func TestFailedLoginClientRecordsAreBounded(t *testing.T) {
+	m := newTestManager(t)
+	for i := 0; i < maxAttemptClients+25; i++ {
+		m.recordLoginFailure(fmt.Sprintf("192.0.2.%d", i%256) + fmt.Sprintf(":%d", i))
+	}
+	m.mu.RLock()
+	count := len(m.attempts)
+	m.mu.RUnlock()
+	if count > maxAttemptClients {
+		t.Fatalf("login attempt records = %d, want at most %d", count, maxAttemptClients)
 	}
 }
