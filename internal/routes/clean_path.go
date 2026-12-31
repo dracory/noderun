@@ -2,6 +2,7 @@ package routes
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -17,10 +18,7 @@ func CleanDuplicateSlashes(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		target := cleaned
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
-		}
+		target := (&url.URL{Path: cleaned, RawQuery: r.URL.RawQuery}).String()
 		status := http.StatusTemporaryRedirect
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			status = http.StatusMovedPermanently

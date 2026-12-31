@@ -3,6 +3,7 @@ package routes
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -18,5 +19,21 @@ func TestCleanDuplicateSlashesRedirectsBeforeRouting(t *testing.T) {
 	}
 	if got := rec.Header().Get("Location"); got != "/?a=1" {
 		t.Fatalf("Location = %q, want cleaned root", got)
+	}
+}
+
+func TestCleanDuplicateSlashesEscapesBackslashesInRedirect(t *testing.T) {
+	handler := CleanDuplicateSlashes(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "//%5C/evil.example", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	location := rec.Header().Get("Location")
+	if strings.Contains(location, `\`) {
+		t.Fatalf("Location contains a raw backslash: %q", location)
+	}
+	if !strings.HasPrefix(location, "/") || strings.HasPrefix(location, "//") {
+		t.Fatalf("Location is not a safe local path: %q", location)
 	}
 }
