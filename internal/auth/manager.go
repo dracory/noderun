@@ -57,6 +57,7 @@ type session struct {
 	authenticated bool
 	csrf          string
 	expiresAt     time.Time
+	timer         *time.Timer
 }
 
 type loginAttempts struct {
@@ -78,9 +79,10 @@ type Manager struct {
 	loginMu sync.Mutex
 	setupMu sync.Mutex
 
-	secureCookies bool
-	trustProxy    bool
-	cookieName    string
+	secureCookies  bool
+	trustProxy     bool
+	cookieName     string
+	formCookieName string
 
 	wsMu     sync.Mutex
 	websocks map[string]map[net.Conn]struct{}
@@ -100,13 +102,14 @@ func NewManager(opts Options) (*Manager, error) {
 		cookieName = sessionCookie
 	}
 	m := &Manager{
-		dataDir:       opts.DataDir,
-		sessions:      map[string]*session{},
-		attempts:      map[string]*loginAttempts{},
-		secureCookies: opts.SecureCookies,
-		trustProxy:    opts.TrustProxy,
-		cookieName:    cookieName,
-		websocks:      map[string]map[net.Conn]struct{}{},
+		dataDir:        opts.DataDir,
+		sessions:       map[string]*session{},
+		attempts:       map[string]*loginAttempts{},
+		secureCookies:  opts.SecureCookies,
+		trustProxy:     opts.TrustProxy,
+		cookieName:     cookieName,
+		formCookieName: cookieName + "_form",
+		websocks:       map[string]map[net.Conn]struct{}{},
 	}
 
 	switch {
@@ -283,30 +286,86 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// ResetPassword validates, hashes, and persists a new admin password.
-func (m *Manager) ResetPassword(password string) error {
+func writeFileAtomicOnce(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return fmt.Errorf("create temporary admin password file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("secure temporary admin password permissions: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write admin password: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync admin password: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close admin password: %w", err)
+	}
+	if err := os.Link(tmpPath, path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return os.ErrExist
+		}
+		return fmt.Errorf("publish admin password: %w", err)
+	}
+	return nil
+}
+
+func hashAdminPassword(password string) ([]byte, error) {
 	if strings.ContainsAny(password, "\r\n") {
-		return errors.New("password must not contain carriage returns or newlines")
+		return nil, errors.New("password must not contain carriage returns or newlines")
 	}
 	if len(password) < minPasswordLen {
-		return fmt.Errorf("password must be at least %d characters", minPasswordLen)
+		return nil, fmt.Errorf("password must be at least %d characters", minPasswordLen)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return fmt.Errorf("hash password: %w", err)
+		return nil, fmt.Errorf("hash password: %w", err)
 	}
-	path := m.passwordPath()
-	if err := writeFileAtomic(path, hash, 0o600); err != nil {
-		return err
-	}
-	_ = os.Remove(m.setupTokenPath())
+	return hash, nil
+}
 
+func (m *Manager) adoptPasswordHash(hash []byte) {
+	_ = os.Remove(m.setupTokenPath())
 	m.mu.Lock()
 	m.passwordHash = string(hash)
 	m.setupToken = ""
+	for _, s := range m.sessions {
+		stopSessionTimer(s)
+	}
 	m.sessions = map[string]*session{}
 	m.mu.Unlock()
 	m.closeAllWebsockets()
+}
+
+func (m *Manager) initializePassword(password string) error {
+	hash, err := hashAdminPassword(password)
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomicOnce(m.passwordPath(), hash, 0o600); err != nil {
+		return err
+	}
+	m.adoptPasswordHash(hash)
+	return nil
+}
+
+// ResetPassword validates, hashes, and persists a new admin password.
+func (m *Manager) ResetPassword(password string) error {
+	hash, err := hashAdminPassword(password)
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(m.passwordPath(), hash, 0o600); err != nil {
+		return err
+	}
+	m.adoptPasswordHash(hash)
 	return nil
 }
 
@@ -319,7 +378,15 @@ func randomToken() (string, error) {
 }
 
 func (m *Manager) cookieSessionID(r *http.Request) string {
-	cookie, err := r.Cookie(m.cookieName)
+	return m.sessionIDFromCookie(r, m.cookieName)
+}
+
+func (m *Manager) formSessionID(r *http.Request) string {
+	return m.sessionIDFromCookie(r, m.formCookieName)
+}
+
+func (m *Manager) sessionIDFromCookie(r *http.Request, name string) string {
+	cookie, err := r.Cookie(name)
 	if err != nil {
 		return ""
 	}
@@ -337,10 +404,17 @@ func (m *Manager) getSession(id string) (*session, bool) {
 	return &copy, true
 }
 
+func stopSessionTimer(s *session) {
+	if s != nil && s.timer != nil {
+		s.timer.Stop()
+	}
+}
+
 func (m *Manager) pruneSessionsLocked(now time.Time) []string {
 	removed := []string{}
 	for id, s := range m.sessions {
 		if now.After(s.expiresAt) {
+			stopSessionTimer(s)
 			delete(m.sessions, id)
 			removed = append(removed, id)
 		}
@@ -358,6 +432,7 @@ func (m *Manager) pruneSessionsLocked(now time.Time) []string {
 		if victim == "" {
 			return removed
 		}
+		stopSessionTimer(m.sessions[victim])
 		delete(m.sessions, victim)
 		removed = append(removed, victim)
 	}
@@ -433,7 +508,7 @@ func (m *Manager) closeAllWebsockets() {
 	}
 }
 
-func (m *Manager) createSession(w http.ResponseWriter, r *http.Request) (string, *session, error) {
+func (m *Manager) createSession(w http.ResponseWriter, r *http.Request, cookieName string) (string, *session, error) {
 	id, err := randomToken()
 	if err != nil {
 		return "", nil, err
@@ -450,11 +525,11 @@ func (m *Manager) createSession(w http.ResponseWriter, r *http.Request) (string,
 	for _, removedID := range removed {
 		m.closeSessionWebsockets(removedID)
 	}
-	time.AfterFunc(time.Until(s.expiresAt), func() {
+	s.timer = time.AfterFunc(time.Until(s.expiresAt), func() {
 		m.closeSessionWebsockets(id)
 	})
 	http.SetCookie(w, &http.Cookie{
-		Name:     m.cookieName,
+		Name:     cookieName,
 		Value:    id,
 		Path:     "/",
 		HttpOnly: true,
@@ -465,29 +540,37 @@ func (m *Manager) createSession(w http.ResponseWriter, r *http.Request) (string,
 	return id, s, nil
 }
 
-func (m *Manager) ensureSession(w http.ResponseWriter, r *http.Request) (string, *session, error) {
-	if id := m.cookieSessionID(r); id != "" {
+func (m *Manager) ensureSession(w http.ResponseWriter, r *http.Request, cookieName string, sessionID func(*http.Request) string) (string, *session, error) {
+	if id := sessionID(r); id != "" {
 		if s, ok := m.getSession(id); ok {
 			return id, s, nil
 		}
 	}
-	return m.createSession(w, r)
+	return m.createSession(w, r, cookieName)
+}
+
+func (m *Manager) ensureFormSession(w http.ResponseWriter, r *http.Request) (string, *session, error) {
+	return m.ensureSession(w, r, m.formCookieName, m.formSessionID)
 }
 
 func (m *Manager) replaceSession(w http.ResponseWriter, r *http.Request, oldID string, authenticated bool) (string, *session, error) {
 	m.mu.Lock()
-	delete(m.sessions, oldID)
+	if old, ok := m.sessions[oldID]; ok {
+		stopSessionTimer(old)
+		delete(m.sessions, oldID)
+	}
 	m.mu.Unlock()
 	if oldID != "" {
 		m.closeSessionWebsockets(oldID)
 	}
-	id, s, err := m.createSession(w, r)
+	id, s, err := m.createSession(w, r, m.cookieName)
 	if err != nil {
 		return "", nil, err
 	}
 	m.mu.Lock()
 	s.authenticated = authenticated
 	m.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: m.formCookieName, Value: "", Path: "/", MaxAge: -1})
 	return id, s, nil
 }
 
@@ -662,7 +745,7 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
 		return
 	}
-	_, s, err := m.ensureSession(w, r)
+	_, s, err := m.ensureFormSession(w, r)
 	if err != nil {
 		http.Error(w, "session error", http.StatusInternalServerError)
 		return
@@ -694,7 +777,7 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		writeHTML(w, http.StatusUnauthorized, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid password"), false, false))
 		return
 	}
-	if _, _, err := m.replaceSession(w, r, m.cookieSessionID(r), true); err != nil {
+	if _, _, err := m.replaceSession(w, r, m.formSessionID(r), true); err != nil {
 		http.Error(w, "session error", http.StatusInternalServerError)
 		return
 	}
@@ -707,7 +790,7 @@ func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, LoginPath, http.StatusSeeOther)
 		return
 	}
-	_, s, err := m.ensureSession(w, r)
+	_, s, err := m.ensureFormSession(w, r)
 	if err != nil {
 		http.Error(w, "session error", http.StatusInternalServerError)
 		return
@@ -742,10 +825,10 @@ func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
 	alreadyConfigured := m.PasswordConfigured()
 	var resetErr error
 	if !alreadyConfigured {
-		resetErr = m.ResetPassword(password)
+		resetErr = m.initializePassword(password)
 	}
 	m.setupMu.Unlock()
-	if alreadyConfigured {
+	if alreadyConfigured || errors.Is(resetErr, os.ErrExist) {
 		http.Redirect(w, r, LoginPath, http.StatusSeeOther)
 		return
 	}
@@ -753,7 +836,7 @@ func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
 		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML(resetErr.Error()), true, true))
 		return
 	}
-	if _, _, err := m.replaceSession(w, r, m.cookieSessionID(r), true); err != nil {
+	if _, _, err := m.replaceSession(w, r, m.formSessionID(r), true); err != nil {
 		http.Error(w, "session error", http.StatusInternalServerError)
 		return
 	}
@@ -771,9 +854,9 @@ func (m *Manager) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, LoginPath, http.StatusSeeOther)
 			return
 		}
-		_, s, err := m.ensureSession(w, r)
-		if err != nil {
-			http.Error(w, "session error", http.StatusInternalServerError)
+		s, ok := m.getSession(m.cookieSessionID(r))
+		if !ok {
+			http.Redirect(w, r, LoginPath, http.StatusSeeOther)
 			return
 		}
 		writeHTML(w, http.StatusOK, logoutForm(s.csrf))
@@ -794,7 +877,10 @@ func (m *Manager) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.mu.Lock()
-	delete(m.sessions, id)
+	if existing, ok := m.sessions[id]; ok {
+		stopSessionTimer(existing)
+		delete(m.sessions, id)
+	}
 	m.mu.Unlock()
 	m.closeSessionWebsockets(id)
 	http.SetCookie(w, &http.Cookie{Name: m.cookieName, Value: "", Path: "/", MaxAge: -1})
