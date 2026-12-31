@@ -30,8 +30,15 @@ func run() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
+	address := net.JoinHostPort(cfg.GetAppHost(), cfg.GetAppPort())
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", address, err)
+	}
+
 	a, err := app.New(cfg)
 	if err != nil {
+		_ = listener.Close()
 		return fmt.Errorf("initialize app: %w", err)
 	}
 	defer func() {
@@ -40,13 +47,10 @@ func run() error {
 		}
 	}()
 
-	address := net.JoinHostPort(cfg.GetAppHost(), cfg.GetAppPort())
-	listener, err := net.Listen("tcp", address)
-	if err != nil {
-		return fmt.Errorf("listen on %s: %w", address, err)
+	server := &http.Server{
+		Handler:           routes.Router(a),
+		ReadHeaderTimeout: 5 * time.Second,
 	}
-
-	server := &http.Server{Handler: routes.Router(a)}
 	serveErr := make(chan error, 1)
 	go func() {
 		serveErr <- server.Serve(listener)

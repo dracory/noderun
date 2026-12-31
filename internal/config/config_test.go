@@ -379,3 +379,19 @@ func TestNewFromEnvSQLiteDsnDoesNotRequireDatabase(t *testing.T) {
 		t.Fatalf("NewFromEnv() with sqlite DSN failed: %v", err)
 	}
 }
+
+func TestConnectionNeatConfigMySQLIPv6AndTimezone(t *testing.T) {
+	conn := &databaseConnectionSettings{
+		driver:   driverMySQL,
+		host:     "::1",
+		timezone: "America/New_York",
+	}
+
+	neatConfig := connectionNeatConfig(conn)
+	if neatConfig.Host != "[::1]" {
+		t.Fatalf("Host = %q, want bracketed IPv6 host", neatConfig.Host)
+	}
+	if neatConfig.Loc != "America/New_York" {
+		t.Fatalf("Loc = %q, want configured timezone", neatConfig.Loc)
+	}
+}

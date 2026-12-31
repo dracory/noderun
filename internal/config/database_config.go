@@ -246,17 +246,26 @@ func connectionNeatConfig(conn DatabaseConnectionConfigInterface) db.ConnectionC
 	}
 
 	driver := strings.ToLower(strings.TrimSpace(conn.GetDriver()))
+	host := conn.GetHost()
+	loc := ""
+	if driver == driverMySQL {
+		if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+			host = "[" + host + "]"
+		}
+		loc = conn.GetTimezone()
+	}
 
 	return db.ConnectionConfig{
 		Driver:   contractsdb.Driver(driver),
 		Dsn:      conn.GetDSN(),
-		Host:     conn.GetHost(),
+		Host:     host,
 		Database: conn.GetDatabase(),
 		Username: conn.GetUsername(),
 		Password: conn.GetPassword(),
 		Charset:  conn.GetCharset(),
 		SSLMode:  conn.GetSSLMode(),
 		Timezone: conn.GetTimezone(),
+		Loc:      loc,
 		Prefix:   conn.GetPrefix(),
 		Port:     portToInt(conn.GetPort(), driver),
 	}
