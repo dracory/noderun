@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
@@ -95,6 +96,9 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 		DataDir:         cfg.GetDataDir(),
 		PasswordHash:    cfg.GetAdminPasswordHash(),
 		InitialPassword: cfg.GetAdminPassword(),
+		SecureCookies:   strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.GetAppUrl())), "https://"),
+		TrustProxy:      cfg.GetTrustProxy(),
+		CookieName:      auth.SessionCookieName(cfg.GetAppUrl()),
 	})
 	if err != nil {
 		_ = neatDB.Close()

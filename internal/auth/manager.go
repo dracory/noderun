@@ -3,6 +3,7 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
@@ -46,6 +47,9 @@ type Options struct {
 	DataDir         string
 	PasswordHash    string
 	InitialPassword string
+	SecureCookies   bool
+	TrustProxy      bool
+	CookieName      string
 }
 
 type session struct {
@@ -72,6 +76,13 @@ type Manager struct {
 
 	loginMu sync.Mutex
 	setupMu sync.Mutex
+
+	secureCookies bool
+	trustProxy    bool
+	cookieName    string
+
+	wsMu     sync.Mutex
+	websocks map[string]map[net.Conn]struct{}
 }
 
 // NewManager loads the admin credential from the environment override or the
@@ -83,16 +94,24 @@ func NewManager(opts Options) (*Manager, error) {
 	if err := os.MkdirAll(opts.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("auth: create data directory: %w", err)
 	}
+	cookieName := opts.CookieName
+	if cookieName == "" {
+		cookieName = sessionCookie
+	}
 	m := &Manager{
-		dataDir:  opts.DataDir,
-		sessions: map[string]*session{},
-		attempts: map[string]*loginAttempts{},
+		dataDir:       opts.DataDir,
+		sessions:      map[string]*session{},
+		attempts:      map[string]*loginAttempts{},
+		secureCookies: opts.SecureCookies,
+		trustProxy:    opts.TrustProxy,
+		cookieName:    cookieName,
+		websocks:      map[string]map[net.Conn]struct{}{},
 	}
 
 	switch {
 	case opts.PasswordHash != "":
-		if _, err := bcrypt.Cost([]byte(opts.PasswordHash)); err != nil {
-			return nil, fmt.Errorf("auth: NODERUN_ADMIN_PASSWORD_HASH is not a bcrypt hash")
+		if !validBcryptHash(opts.PasswordHash) {
+			return nil, fmt.Errorf("auth: NODERUN_ADMIN_PASSWORD_HASH is not a valid bcrypt hash")
 		}
 		m.passwordHash = opts.PasswordHash
 	default:
@@ -100,7 +119,7 @@ func NewManager(opts Options) (*Manager, error) {
 		switch {
 		case err == nil:
 			hash := strings.TrimSpace(string(raw))
-			if _, err := bcrypt.Cost([]byte(hash)); err != nil {
+			if !validBcryptHash(hash) {
 				return nil, fmt.Errorf("auth: stored admin password hash is invalid")
 			}
 			m.passwordHash = hash
@@ -122,6 +141,38 @@ func NewManager(opts Options) (*Manager, error) {
 		_ = os.Remove(m.setupTokenPath())
 	}
 	return m, nil
+}
+
+func validBcryptHash(hash string) bool {
+	if len(hash) != 60 {
+		return false
+	}
+	_, err := bcrypt.Cost([]byte(hash))
+	return err == nil
+}
+
+// SessionCookieName derives a per-instance cookie name from the configured
+// external URL so browsers do not replace sessions between same-host instances
+// listening on different ports.
+func SessionCookieName(appURL string) string {
+	value := strings.ToLower(strings.TrimSpace(appURL))
+	if parsed, err := url.Parse(value); err == nil && parsed.Host != "" {
+		port := parsed.Port()
+		if port == "" {
+			switch parsed.Scheme {
+			case "https":
+				port = "443"
+			default:
+				port = "80"
+			}
+		}
+		value = parsed.Scheme + "://" + net.JoinHostPort(parsed.Hostname(), port)
+	}
+	if value == "" {
+		return sessionCookie
+	}
+	sum := sha256.Sum256([]byte(value))
+	return sessionCookie + "_" + hex.EncodeToString(sum[:8])
 }
 
 func (m *Manager) passwordPath() string {
@@ -179,6 +230,42 @@ func (m *Manager) PasswordConfigured() bool {
 	return m.passwordHash != ""
 }
 
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return fmt.Errorf("create temporary admin password file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("secure temporary admin password permissions: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write admin password: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync admin password: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close admin password: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		// Windows does not replace an existing file through rename. The atomic
+		// path remains the normal behavior on Unix; this fallback only narrows
+		// the replacement window rather than truncating the credential first.
+		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return fmt.Errorf("replace admin password: %w", err)
+		}
+		if retryErr := os.Rename(tmpPath, path); retryErr != nil {
+			return fmt.Errorf("replace admin password: %w", retryErr)
+		}
+	}
+	return nil
+}
+
 // ResetPassword validates, hashes, and persists a new admin password.
 func (m *Manager) ResetPassword(password string) error {
 	if len(password) < minPasswordLen {
@@ -189,19 +276,8 @@ func (m *Manager) ResetPassword(password string) error {
 		return fmt.Errorf("hash password: %w", err)
 	}
 	path := m.passwordPath()
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return fmt.Errorf("write admin password: %w", err)
-	}
-	if _, err := file.Write(hash); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("write admin password: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close admin password: %w", err)
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return fmt.Errorf("secure admin password permissions: %w", err)
+	if err := writeFileAtomic(path, hash, 0o600); err != nil {
+		return err
 	}
 	_ = os.Remove(m.setupTokenPath())
 
@@ -210,6 +286,7 @@ func (m *Manager) ResetPassword(password string) error {
 	m.setupToken = ""
 	m.sessions = map[string]*session{}
 	m.mu.Unlock()
+	m.closeAllWebsockets()
 	return nil
 }
 
@@ -222,7 +299,7 @@ func randomToken() (string, error) {
 }
 
 func (m *Manager) cookieSessionID(r *http.Request) string {
-	cookie, err := r.Cookie(sessionCookie)
+	cookie, err := r.Cookie(m.cookieName)
 	if err != nil {
 		return ""
 	}
@@ -240,10 +317,12 @@ func (m *Manager) getSession(id string) (*session, bool) {
 	return &copy, true
 }
 
-func (m *Manager) pruneSessionsLocked(now time.Time) {
+func (m *Manager) pruneSessionsLocked(now time.Time) []string {
+	removed := []string{}
 	for id, s := range m.sessions {
 		if now.After(s.expiresAt) {
 			delete(m.sessions, id)
+			removed = append(removed, id)
 		}
 	}
 	for len(m.sessions) >= maxSessions {
@@ -257,9 +336,80 @@ func (m *Manager) pruneSessionsLocked(now time.Time) {
 			}
 		}
 		if victim == "" {
-			return
+			return removed
 		}
 		delete(m.sessions, victim)
+		removed = append(removed, victim)
+	}
+	return removed
+}
+
+// SessionID returns the session identifier carried by the request, if any.
+func (m *Manager) SessionID(r *http.Request) string {
+	return m.cookieSessionID(r)
+}
+
+func (m *Manager) secureCookie(r *http.Request) bool {
+	if r.TLS != nil || m.secureCookies {
+		return true
+	}
+	return m.trustProxy && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
+
+// TrackWebsocket associates an upgraded connection with a session and returns
+// an idempotent untrack function.
+func (m *Manager) TrackWebsocket(sessionID string, conn net.Conn) func() {
+	if sessionID == "" || conn == nil {
+		return func() {}
+	}
+	m.wsMu.Lock()
+	set := m.websocks[sessionID]
+	if set == nil {
+		set = map[net.Conn]struct{}{}
+		m.websocks[sessionID] = set
+	}
+	set[conn] = struct{}{}
+	m.wsMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.wsMu.Lock()
+			if set := m.websocks[sessionID]; set != nil {
+				delete(set, conn)
+				if len(set) == 0 {
+					delete(m.websocks, sessionID)
+				}
+			}
+			m.wsMu.Unlock()
+		})
+	}
+}
+
+func (m *Manager) closeSessionWebsockets(sessionID string) {
+	m.wsMu.Lock()
+	conns := make([]net.Conn, 0, len(m.websocks[sessionID]))
+	for conn := range m.websocks[sessionID] {
+		conns = append(conns, conn)
+	}
+	delete(m.websocks, sessionID)
+	m.wsMu.Unlock()
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
+}
+
+func (m *Manager) closeAllWebsockets() {
+	m.wsMu.Lock()
+	conns := make([]net.Conn, 0)
+	for sessionID, set := range m.websocks {
+		for conn := range set {
+			conns = append(conns, conn)
+		}
+		delete(m.websocks, sessionID)
+	}
+	m.wsMu.Unlock()
+	for _, conn := range conns {
+		_ = conn.Close()
 	}
 }
 
@@ -274,15 +424,18 @@ func (m *Manager) createSession(w http.ResponseWriter, r *http.Request) (string,
 	}
 	s := &session{csrf: csrf, expiresAt: time.Now().Add(sessionLifetime)}
 	m.mu.Lock()
-	m.pruneSessionsLocked(time.Now())
+	removed := m.pruneSessionsLocked(time.Now())
 	m.sessions[id] = s
 	m.mu.Unlock()
+	for _, removedID := range removed {
+		m.closeSessionWebsockets(removedID)
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
+		Name:     m.cookieName,
 		Value:    id,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   r.TLS != nil,
+		Secure:   m.secureCookie(r),
 		SameSite: http.SameSiteLaxMode,
 		Expires:  s.expiresAt,
 	})
@@ -302,6 +455,9 @@ func (m *Manager) replaceSession(w http.ResponseWriter, r *http.Request, oldID s
 	m.mu.Lock()
 	delete(m.sessions, oldID)
 	m.mu.Unlock()
+	if oldID != "" {
+		m.closeSessionWebsockets(oldID)
+	}
 	id, s, err := m.createSession(w, r)
 	if err != nil {
 		return "", nil, err
@@ -330,7 +486,13 @@ func (m *Manager) AuthUserID(r *http.Request) string {
 	return ""
 }
 
-func clientIP(r *http.Request) string {
+func (m *Manager) clientIP(r *http.Request) string {
+	if m.trustProxy {
+		forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0])
+		if ip := net.ParseIP(forwarded); ip != nil {
+			return ip.String()
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -481,7 +643,7 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		writeHTML(w, http.StatusForbidden, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid CSRF token"), false, false))
 		return
 	}
-	locked, ok := m.verifyLogin(clientIP(r), r.FormValue("password"))
+	locked, ok := m.verifyLogin(m.clientIP(r), r.FormValue("password"))
 	if locked {
 		writeHTML(w, http.StatusTooManyRequests, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Too many failed attempts; try again later"), false, false))
 		return
@@ -592,7 +754,8 @@ func (m *Manager) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	delete(m.sessions, id)
 	m.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1})
+	m.closeSessionWebsockets(id)
+	http.SetCookie(w, &http.Cookie{Name: m.cookieName, Value: "", Path: "/", MaxAge: -1})
 	http.Redirect(w, r, LoginPath, http.StatusSeeOther)
 }
 

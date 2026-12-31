@@ -49,6 +49,7 @@ type AppConfigInterface interface {
 	GetAdminPasswordHash() string
 	GetTLSCertFile() string
 	GetTLSKeyFile() string
+	GetTrustProxy() bool
 
 	IsEnvDevelopment() bool
 	IsEnvLocal() bool
@@ -101,6 +102,7 @@ type configImplementation struct {
 	adminPasswdHash string
 	tlsCertFile     string
 	tlsKeyFile      string
+	trustProxy      bool
 
 	databaseConnections map[string]DatabaseConnectionConfigInterface
 }
@@ -159,6 +161,7 @@ func (c *configImplementation) setAppConfig(s appSettings) {
 	c.adminPasswdHash = s.adminPasswdHash
 	c.tlsCertFile = s.tlsCertFile
 	c.tlsKeyFile = s.tlsKeyFile
+	c.trustProxy = s.trustProxy
 }
 
 // SetAppName sets the application name.
@@ -217,6 +220,9 @@ func (c *configImplementation) GetTLSCertFile() string { return c.tlsCertFile }
 
 // GetTLSKeyFile returns the optional TLS private key file.
 func (c *configImplementation) GetTLSKeyFile() string { return c.tlsKeyFile }
+
+// GetTrustProxy reports whether sanitized proxy forwarding headers are trusted.
+func (c *configImplementation) GetTrustProxy() bool { return c.trustProxy }
 
 // IsEnvDevelopment reports whether the environment is development.
 func (c *configImplementation) IsEnvDevelopment() bool {

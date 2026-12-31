@@ -30,6 +30,7 @@ func appConfig(env *envValidator) appSettings {
 		adminPasswdHash: env.GetString(KEY_ADMIN_PASSWORD_HASH),
 		tlsCertFile:     tlsCertFile,
 		tlsKeyFile:      env.GetString(KEY_TLS_KEY_FILE),
+		trustProxy:      env.GetBool(KEY_TRUST_PROXY),
 	}
 }
 
@@ -47,6 +48,7 @@ type appSettings struct {
 	adminPasswdHash string
 	tlsCertFile     string
 	tlsKeyFile      string
+	trustProxy      bool
 }
 
 // DefaultDataDir returns the per-user data directory used when neither the

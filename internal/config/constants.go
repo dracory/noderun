@@ -37,6 +37,7 @@ const (
 	KEY_ADMIN_PASSWORD_HASH = "NODERUN_ADMIN_PASSWORD_HASH"
 	KEY_TLS_CERT_FILE       = "NODERUN_TLS_CERT_FILE"
 	KEY_TLS_KEY_FILE        = "NODERUN_TLS_KEY_FILE"
+	KEY_TRUST_PROXY         = "NODERUN_TRUST_PROXY"
 )
 
 // Database environment variable keys for the default connection.

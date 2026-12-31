@@ -13,7 +13,7 @@ func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		KEY_APP_HOST, KEY_APP_PORT, KEY_APP_ENVIRONMENT, KEY_APP_NAME, KEY_APP_URL, KEY_APP_DEBUG,
-		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH, KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE,
+		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH, KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE, KEY_TRUST_PROXY,
 		KEY_DEFAULT_DB_DRIVER, KEY_DEFAULT_DB_DATABASE, KEY_DEFAULT_DB_HOST, KEY_DEFAULT_DB_PORT,
 		KEY_DEFAULT_DB_USERNAME, KEY_DEFAULT_DB_PASSWORD, KEY_DEFAULT_DB_DSN,
 	} {
@@ -258,5 +258,36 @@ func TestTursoRequiresDatabaseOrDsn(t *testing.T) {
 	t.Setenv("DB_DRIVER", "turso")
 	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), "DB_DATABASE") {
 		t.Fatalf("NewFromEnv error = %v, want DB_DATABASE validation", err)
+	}
+}
+
+func TestNewFromEnvTrustProxy(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_TRUST_PROXY, "true")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.GetTrustProxy() {
+		t.Fatal("trust proxy setting was not loaded")
+	}
+}
+
+func TestNewFromEnvDsnDoesNotRequireComponentFields(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, "postgres")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "")
+	t.Setenv(KEY_DEFAULT_DB_DSN, "postgres://user:pass@db.example:5432/noderun?sslmode=require")
+	if _, err := NewFromEnv(); err != nil {
+		t.Fatalf("NewFromEnv() with complete DSN failed: %v", err)
+	}
+}
+
+func TestNewFromEnvSQLiteDsnDoesNotRequireDatabase(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "")
+	t.Setenv(KEY_DEFAULT_DB_DSN, "file::memory:?cache=shared")
+	if _, err := NewFromEnv(); err != nil {
+		t.Fatalf("NewFromEnv() with sqlite DSN failed: %v", err)
 	}
 }
