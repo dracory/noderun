@@ -129,7 +129,7 @@ func NewManager(opts Options) (*Manager, error) {
 			m.passwordHash = hash
 		case errors.Is(err, os.ErrNotExist):
 			if opts.InitialPassword != "" {
-				if err := m.ResetPassword(opts.InitialPassword); err != nil {
+				if err := m.initializePassword(opts.InitialPassword); err != nil && (!errors.Is(err, os.ErrExist) || !m.PasswordConfigured()) {
 					return nil, err
 				}
 			}
@@ -250,27 +250,42 @@ func (m *Manager) PasswordConfigured() bool {
 	return m.passwordHash != ""
 }
 
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+func writeTempAdminPasswordFile(path string, data []byte, perm os.FileMode) (string, error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
-		return fmt.Errorf("create temporary admin password file: %w", err)
+		return "", fmt.Errorf("create temporary admin password file: %w", err)
 	}
 	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
 	if err := tmp.Chmod(perm); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("secure temporary admin password permissions: %w", err)
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("secure temporary admin password permissions: %w", err)
 	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write admin password: %w", err)
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("write admin password: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("sync admin password: %w", err)
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("sync admin password: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close admin password: %w", err)
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("close admin password: %w", err)
+	}
+	return tmpPath, nil
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmpPath, err := writeTempAdminPasswordFile(path, data, perm)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmpPath) }()
+	if err := preserveExistingFileOwner(tmpPath, path); err != nil {
+		return err
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		// Windows does not replace an existing file through rename. The atomic
@@ -286,33 +301,58 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+var linkFile = os.Link
+
 func writeFileAtomicOnce(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	tmpPath, err := writeTempAdminPasswordFile(path, data, perm)
 	if err != nil {
-		return fmt.Errorf("create temporary admin password file: %w", err)
+		return err
 	}
-	tmpPath := tmp.Name()
 	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("secure temporary admin password permissions: %w", err)
+
+	// Serialise cooperating first-time publishers before using the best
+	// no-replace primitive the filesystem offers. mkdir is atomic even on
+	// filesystems (notably exFAT) that cannot hard-link the fully written
+	// temporary file into place.
+	lockPath := path + ".init-lock"
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if err := os.Mkdir(lockPath, 0o700); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("create admin password initialization lock: %w", err)
+		}
+		if _, err := os.Stat(path); err == nil {
+			return os.ErrExist
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("check admin password: %w", err)
+		}
+		if time.Now().After(deadline) {
+			return errors.New("publish admin password: initialization lock did not clear")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write admin password: %w", err)
+	defer func() { _ = os.Remove(lockPath) }()
+
+	if _, err := os.Stat(path); err == nil {
+		return os.ErrExist
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check admin password: %w", err)
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("sync admin password: %w", err)
+	if err := linkFile(tmpPath, path); err == nil {
+		return nil
+	} else if errors.Is(err, os.ErrExist) {
+		return os.ErrExist
 	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close admin password: %w", err)
-	}
-	if err := os.Link(tmpPath, path); err != nil {
-		if errors.Is(err, os.ErrExist) {
+
+	// The lock above makes this rename no-clobber among cooperating
+	// publishers. Because the temporary file was synced and closed before
+	// publication, readers only ever see the complete hash at path.
+	if err := os.Rename(tmpPath, path); err != nil {
+		if _, statErr := os.Stat(path); statErr == nil {
 			return os.ErrExist
 		}
-		return fmt.Errorf("publish admin password: %w", err)
+		return fmt.Errorf("publish admin password without hard links: %w", err)
 	}
 	return nil
 }
@@ -344,12 +384,56 @@ func (m *Manager) adoptPasswordHash(hash []byte) {
 	m.closeAllWebsockets()
 }
 
+func (m *Manager) adoptPersistedPasswordHash(hash []byte) {
+	m.mu.Lock()
+	if m.passwordHash != "" {
+		m.mu.Unlock()
+		return
+	}
+	m.passwordHash = string(hash)
+	m.setupToken = ""
+	for _, s := range m.sessions {
+		stopSessionTimer(s)
+	}
+	m.sessions = map[string]*session{}
+	m.mu.Unlock()
+	_ = os.Remove(m.setupTokenPath())
+	m.closeAllWebsockets()
+}
+
+func (m *Manager) reconcilePersistedPassword() error {
+	if m.PasswordConfigured() {
+		return nil
+	}
+	raw, err := os.ReadFile(m.passwordPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("auth: read admin password: %w", err)
+	}
+	hash := strings.TrimSpace(string(raw))
+	if !validBcryptHash(hash) {
+		return errors.New("auth: stored admin password hash is invalid")
+	}
+	m.adoptPersistedPasswordHash([]byte(hash))
+	return nil
+}
+
 func (m *Manager) initializePassword(password string) error {
 	hash, err := hashAdminPassword(password)
 	if err != nil {
 		return err
 	}
 	if err := writeFileAtomicOnce(m.passwordPath(), hash, 0o600); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			if reconcileErr := m.reconcilePersistedPassword(); reconcileErr != nil {
+				return reconcileErr
+			}
+			if m.PasswordConfigured() {
+				return os.ErrExist
+			}
+		}
 		return err
 	}
 	m.adoptPasswordHash(hash)
@@ -756,6 +840,10 @@ func (m *Manager) verifyLogin(ip, password string) (locked bool, ok bool) {
 
 // LoginHandler renders and processes the admin login form.
 func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
+	if err := m.reconcilePersistedPassword(); err != nil {
+		http.Error(w, "stored credential error", http.StatusInternalServerError)
+		return
+	}
 	if !m.PasswordConfigured() {
 		http.Redirect(w, r, SetupPath, http.StatusSeeOther)
 		return
@@ -809,6 +897,10 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 // SetupHandler creates the first admin password. It closes once configured.
 func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
+	if err := m.reconcilePersistedPassword(); err != nil {
+		http.Error(w, "stored credential error", http.StatusInternalServerError)
+		return
+	}
 	if m.PasswordConfigured() {
 		http.Redirect(w, r, LoginPath, http.StatusSeeOther)
 		return
@@ -919,6 +1011,10 @@ func wantsHTML(r *http.Request) bool {
 // redirected to the appropriate auth page, while API and non-browser writes
 // receive a 401.
 func (m *Manager) Unauthorized(w http.ResponseWriter, r *http.Request) {
+	if err := m.reconcilePersistedPassword(); err != nil {
+		http.Error(w, "stored credential error", http.StatusInternalServerError)
+		return
+	}
 	if !m.PasswordConfigured() {
 		if wantsHTML(r) {
 			http.Redirect(w, r, SetupPath, http.StatusSeeOther)

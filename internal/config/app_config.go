@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -78,14 +79,11 @@ func defaultAppURL(host, port string, tlsEnabled bool) string {
 	if displayHost == "" || displayHost == "0.0.0.0" || displayHost == "::" {
 		displayHost = "127.0.0.1"
 	}
-	if ip := net.ParseIP(displayHost); ip != nil && ip.To4() == nil {
-		displayHost = "[" + displayHost + "]"
-	}
 	scheme := "http"
 	if tlsEnabled {
 		scheme = "https"
 	}
-	return scheme + "://" + displayHost + ":" + port
+	return (&url.URL{Scheme: scheme, Host: net.JoinHostPort(displayHost, port)}).String()
 }
 
 func validateAppSettings(env *envValidator, cfg ConfigInterface) {

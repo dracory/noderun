@@ -85,8 +85,8 @@ func resolveDataDir(flagValue string) string {
 	if flagValue != "" {
 		return flagValue
 	}
-	if value := dracoryenv.GetString(config.KEY_DATA_DIR); value != "" {
-		return value
+	if os.Getenv(config.KEY_DATA_DIR) != "" {
+		return dracoryenv.GetString(config.KEY_DATA_DIR)
 	}
 	return config.DefaultDataDir()
 }

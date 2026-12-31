@@ -589,7 +589,11 @@ func TestInitializePasswordDoesNotClobberExistingCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(m.passwordPath(), []byte("existing"), 0o600); err != nil {
+	existing, err := bcrypt.GenerateFromPassword([]byte("existing-password"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.passwordPath(), existing, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.initializePassword("replacement-password"); !errors.Is(err, os.ErrExist) {
@@ -599,8 +603,11 @@ func TestInitializePasswordDoesNotClobberExistingCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(contents) != "existing" {
+	if string(contents) != string(existing) {
 		t.Fatalf("password file = %q, want existing credential", contents)
+	}
+	if !m.PasswordConfigured() {
+		t.Fatal("existing credential was not adopted")
 	}
 }
 
@@ -655,5 +662,111 @@ func TestAuthenticatedLoginPostPreservesFormDestination(t *testing.T) {
 	m.LoginHandler(rec, req)
 	if location := rec.Header().Get("Location"); location != "/dashboard?tab=flows" {
 		t.Fatalf("Location = %q, want form destination", location)
+	}
+}
+
+func TestLosingInitialPasswordPublisherAdoptsWinningHash(t *testing.T) {
+	dir := t.TempDir()
+	winner, err := NewManager(Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loser, err := NewManager(Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := winner.initializePassword("winner-password"); err != nil {
+		t.Fatal(err)
+	}
+	if err := loser.initializePassword("loser-password"); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("losing initializePassword error = %v, want os.ErrExist", err)
+	}
+	if !loser.PasswordConfigured() {
+		t.Fatal("losing manager did not adopt the persisted password")
+	}
+	managerHash := func(m *Manager) string {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		return m.passwordHash
+	}
+	if managerHash(winner) != managerHash(loser) {
+		t.Fatal("managers sharing one data directory use different password hashes")
+	}
+	locked, ok := loser.verifyLogin("127.0.0.1", "winner-password")
+	if locked || !ok {
+		t.Fatalf("winner password rejected by losing manager (locked=%v ok=%v)", locked, ok)
+	}
+}
+
+func TestUnconfiguredSetupReconcilesPasswordCreatedByAnotherInstance(t *testing.T) {
+	dir := t.TempDir()
+	first, err := NewManager(Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewManager(Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.initializePassword("shared-password"); err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, SetupPath, nil)
+	second.SetupHandler(recorder, req)
+	if recorder.Code != http.StatusSeeOther {
+		t.Fatalf("setup status = %d, want redirect to login", recorder.Code)
+	}
+	if location := recorder.Header().Get("Location"); location != LoginPath {
+		t.Fatalf("setup redirect = %q, want %q", location, LoginPath)
+	}
+	if !second.PasswordConfigured() {
+		t.Fatal("second instance did not adopt the persisted password")
+	}
+
+	recorder = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, LoginPath, nil)
+	second.LoginHandler(recorder, req)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("login status = %d, want the login form instead of a setup redirect", recorder.Code)
+	}
+}
+
+func TestWriteFileAtomicOnceFallsBackWhenHardLinksFail(t *testing.T) {
+	oldLinkFile := linkFile
+	linkFile = func(_, _ string) error { return errors.New("hard links unsupported") }
+	defer func() { linkFile = oldLinkFile }()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, passwordFile)
+	first := []byte("first-hash")
+	second := []byte("second-hash")
+	results := make(chan error, 2)
+	go func() { results <- writeFileAtomicOnce(path, first, 0o600) }()
+	go func() { results <- writeFileAtomicOnce(path, second, 0o600) }()
+	exists := 0
+	for i := 0; i < 2; i++ {
+		err := <-results
+		if errors.Is(err, os.ErrExist) {
+			exists++
+			continue
+		}
+		if err != nil {
+			t.Fatalf("writeFileAtomicOnce fallback failed: %v", err)
+		}
+	}
+	if exists != 1 {
+		t.Fatalf("os.ErrExist results = %d, want exactly one losing publisher", exists)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents) != string(first) && string(contents) != string(second) {
+		t.Fatalf("password contents = %q, want one complete candidate", contents)
+	}
+	if _, err := os.Stat(path + ".init-lock"); !os.IsNotExist(err) {
+		t.Fatalf("initialization lock remains after publication: %v", err)
 	}
 }

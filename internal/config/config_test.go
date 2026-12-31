@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -504,5 +505,37 @@ func TestCredentialKeyPreservesRawWhitespace(t *testing.T) {
 	}
 	if got := cfg.GetCredentialsKey(); got != raw {
 		t.Fatalf("credentials key = %q, want raw value", got)
+	}
+}
+
+func TestEmptyAfterProcessingDataDirIsRejected(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		value string
+	}{
+		{name: "whitespace", value: " "},
+		{name: "encoded empty", value: "base64:"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearConfigEnv(t)
+			t.Setenv(KEY_DATA_DIR, tt.value)
+			if _, err := NewFromEnv(); err == nil {
+				t.Fatal("NewFromEnv accepted a data directory that is empty after processing")
+			}
+		})
+	}
+}
+
+func TestDefaultAppURLPercentEncodesScopedIPv6(t *testing.T) {
+	raw := defaultAppURL("fe80::1%eth0", "0", false)
+	if !strings.Contains(raw, "%25eth0") {
+		t.Fatalf("defaultAppUrl = %q, want percent-encoded zone", raw)
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("default scoped IPv6 URL does not parse: %v", err)
+	}
+	if got := parsed.Hostname(); got != "fe80::1%eth0" {
+		t.Fatalf("hostname = %q, want scoped IPv6 address", got)
 	}
 }
