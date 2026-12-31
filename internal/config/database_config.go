@@ -142,7 +142,10 @@ func defaultConnectionFromEnv(env *envValidator, dataDir string) *databaseConnec
 	if driver == driverMySQL {
 		sslModeDefault = "verify-full"
 	}
-	sslMode := env.GetStringOrDefault(KEY_DEFAULT_DB_SSL_MODE, sslModeDefault)
+	sslMode := strings.TrimSpace(env.GetStringOrDefault(KEY_DEFAULT_DB_SSL_MODE, sslModeDefault))
+	if sslMode == "" {
+		sslMode = sslModeDefault
+	}
 	if isSQLiteLike(driver) {
 		sslMode = ""
 	}

@@ -337,6 +337,26 @@ func TestConnectionNeatConfigMySQLDefaultBuildsVerifiedTLSDSN(t *testing.T) {
 	}
 }
 
+func TestWhitespaceMySQLSSLModeUsesSecureDefault(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, driverMySQL)
+	t.Setenv(KEY_DEFAULT_DB_HOST, "db.example.com")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_USERNAME, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_PASSWORD, "secret")
+	t.Setenv(KEY_DEFAULT_DB_SSL_MODE, "   ")
+
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv() error = %v", err)
+	}
+	conn := cfg.GetDatabaseConnectionByName(defaultConnectionName)
+	if conn.GetSSLMode() != "verify-full" {
+		t.Fatalf("MySQL SSL mode = %q, want verify-full", conn.GetSSLMode())
+	}
+}
+
 func TestPostgresDefaultSSLModeRemainsRequire(t *testing.T) {
 	clearConfigEnv(t)
 	t.Setenv(KEY_DATA_DIR, t.TempDir())
