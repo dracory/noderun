@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -12,25 +13,20 @@ import (
 
 // databaseConfig reads database configuration from environment variables
 // and returns a map of connection configurations keyed by connection name.
-func databaseConfig(env *envValidator) map[string]DatabaseConnectionConfigInterface {
-	conn := defaultConnectionFromEnv(env)
+func databaseConfig(env *envValidator, dataDir string) map[string]DatabaseConnectionConfigInterface {
+	conn := defaultConnectionFromEnv(env, dataDir)
 	return map[string]DatabaseConnectionConfigInterface{conn.name: conn}
 }
 
 // defaultConnectionFromEnv reads the default database connection from environment variables.
-func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
+func defaultConnectionFromEnv(env *envValidator, dataDir string) *databaseConnectionSettings {
 	// Database Driver
 	//
 	// The database driver to use for the application.
 	// Supported values: sqlite, turso, postgres, mysql
-	driver := strings.ToLower(env.GetStringOrError(KEY_DEFAULT_DB_DRIVER, "select the database driver (e.g., sqlite, postgres)"))
+	driver := strings.ToLower(env.GetStringOrDefault(KEY_DEFAULT_DB_DRIVER, driverSQLite))
 	if driver == "mariadb" {
 		driver = driverMySQL
-	}
-	switch driver {
-	case driverSQLite, driverTurso, driverMySQL, driverPostgres:
-	default:
-		env.Add(fmt.Errorf("%s must be one of sqlite, turso, postgres, mysql", KEY_DEFAULT_DB_DRIVER))
 	}
 	name := defaultConnectionName
 
@@ -52,6 +48,9 @@ func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
 	// The name of the database to connect to.
 	// For sqlite, this is the file path (e.g., ./database.db or :memory:)
 	dbName := env.GetString(KEY_DEFAULT_DB_DATABASE)
+	if driver == driverSQLite && dbName == "" {
+		dbName = filepath.Join(dataDir, "noderun.db")
+	}
 
 	// Database Username
 	//
@@ -71,10 +70,19 @@ func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
 	// precedence over the individual host/port/username/password fields.
 	dsn := env.GetString(KEY_DEFAULT_DB_DSN)
 
+	switch driver {
+	case driverSQLite, driverTurso, driverMySQL, driverPostgres:
+	default:
+		env.Add(fmt.Errorf("%s must be one of sqlite, turso, postgres, mysql", KEY_DEFAULT_DB_DRIVER))
+	}
+
 	// Table prefix
 	//
 	// Optional prefix applied to table names by the ORM/query layer.
 	prefix := env.GetString(KEY_DEFAULT_DB_PREFIX)
+	if prefix != "" && !validTablePrefix(prefix) {
+		env.Add(fmt.Errorf("%s must contain only letters, digits, and underscores and must not start with a digit", KEY_DEFAULT_DB_PREFIX))
+	}
 
 	// Connection Pool - Max Open Connections
 	//
@@ -111,6 +119,10 @@ func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
 	// 0 means no limit.
 	// Unit: seconds. Default: 5
 	connMaxIdleTime := time.Duration(env.GetIntOrDefault(KEY_DEFAULT_DB_CONN_MAX_IDLE_TIME_SECONDS, 5)) * time.Second
+	if isInMemorySQLite(driver, dbName, dsn) {
+		connMaxLifetime = 0
+		connMaxIdleTime = 0
+	}
 
 	// Database Charset
 	//
@@ -130,12 +142,14 @@ func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
 		sslMode = ""
 	}
 
-	if dsn == "" {
-		if isSQLiteLike(driver) {
-			env.RequireWhen(true, KEY_DEFAULT_DB_DATABASE, "required when DB_DSN is empty", dbName)
-		} else {
+	switch driver {
+	case driverTurso:
+		if dsn == "" {
+			env.RequireWhen(true, KEY_DEFAULT_DB_DATABASE, "required when `DB_DRIVER` is turso and DB_DSN is empty", dbName)
+		}
+	case driverMySQL, driverPostgres:
+		if dsn == "" {
 			env.RequireWhen(true, KEY_DEFAULT_DB_HOST, "required when DB_DSN is empty", host)
-			env.RequireWhen(true, KEY_DEFAULT_DB_PORT, "required when DB_DSN is empty", port)
 			env.RequireWhen(true, KEY_DEFAULT_DB_DATABASE, "required when DB_DSN is empty", dbName)
 			env.RequireWhen(true, KEY_DEFAULT_DB_USERNAME, "required when DB_DSN is empty", user)
 			if pass == "" {
@@ -273,6 +287,21 @@ func connectionNeatConfig(conn DatabaseConnectionConfigInterface) db.ConnectionC
 	}
 }
 
+func isInMemorySQLite(driver, database, dsn string) bool {
+	if driver != driverSQLite && driver != driverTurso {
+		return false
+	}
+	effective := database
+	if dsn != "" {
+		effective = dsn
+	}
+	lower := strings.ToLower(effective)
+	if driver == driverTurso && (strings.HasPrefix(lower, "libsql://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "wss://")) {
+		return false
+	}
+	return effective == ":memory:" || strings.Contains(lower, "mode=memory") || strings.Contains(lower, ":memory:")
+}
+
 // isSQLiteLike returns true when the driver is SQLite or Turso (libsql),
 // which share the same file-based concurrency constraints.
 func isSQLiteLike(driver string) bool {
@@ -303,4 +332,17 @@ func portToInt(port, driver string) int {
 		return 0
 	}
 	return v
+}
+
+func validTablePrefix(prefix string) bool {
+	for i, r := range prefix {
+		if r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			continue
+		}
+		if r >= '0' && r <= '9' && i > 0 {
+			continue
+		}
+		return false
+	}
+	return true
 }

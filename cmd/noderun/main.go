@@ -79,7 +79,14 @@ func run() error {
 		if err := server.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("close active HTTP connections: %w", err))
 		}
-		return fmt.Errorf("stop HTTP server: %w", shutdownErr)
 	}
-	return nil
+
+	workflowErr := a.ShutdownWorkflows(context.Background())
+	if workflowErr != nil {
+		workflowErr = fmt.Errorf("stop workflows: %w", workflowErr)
+	}
+	if shutdownErr != nil {
+		shutdownErr = fmt.Errorf("stop HTTP server: %w", shutdownErr)
+	}
+	return errors.Join(shutdownErr, workflowErr)
 }

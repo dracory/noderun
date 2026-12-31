@@ -18,6 +18,7 @@ func newTestConfig(t *testing.T) config.ConfigInterface {
 	t.Setenv("APP_NAME", "NodeRunTest")
 	t.Setenv("APP_URL", "http://localhost:8080")
 	t.Setenv("APP_DEBUG", "true")
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", fmt.Sprintf("file:noderun_test_%d?mode=memory&cache=shared", time.Now().UnixNano()))
 	cfg, err := config.NewFromEnv()
@@ -165,5 +166,63 @@ func TestSetConfig(t *testing.T) {
 	}
 	if a.GetConfig().GetAppName() != "NodeRunTest" {
 		t.Errorf("expected app name NodeRunTest, got %q", a.GetConfig().GetAppName())
+	}
+}
+
+func TestTablePrefixNamesEntityTables(t *testing.T) {
+	t.Setenv("APP_HOST", "127.0.0.1")
+	t.Setenv("APP_PORT", "8080")
+	t.Setenv("APP_ENV", "testing")
+	t.Setenv("APP_NAME", "NodeRunTest")
+	t.Setenv("APP_URL", "http://localhost:8080")
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "sqlite")
+	t.Setenv("DB_DATABASE", ":memory:")
+	t.Setenv("DB_PREFIX", "tenant_")
+	cfg, err := config.NewFromEnv()
+	if err != nil {
+		t.Fatalf("config.NewFromEnv failed: %v", err)
+	}
+
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	var tableName string
+	if err := a.GetDatabase().QueryRow("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tenant_entity'").Scan(&tableName); err != nil {
+		t.Fatalf("prefixed entity table missing: %v", err)
+	}
+	var unprefixed string
+	err = a.GetDatabase().QueryRow("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'entity'").Scan(&unprefixed)
+	if err == nil {
+		t.Fatal("unprefixed entity table exists despite DB_PREFIX")
+	}
+}
+
+func TestInstanceRunnerIDIsStableAndPortSpecific(t *testing.T) {
+	cfg := config.New()
+	cfg.SetAppHost("127.0.0.1")
+	cfg.SetAppPort("8080")
+	first := instanceRunnerID(cfg)
+	if first != instanceRunnerID(cfg) {
+		t.Fatal("runner ID is not stable for the same listener")
+	}
+	cfg.SetAppPort("8081")
+	if first == instanceRunnerID(cfg) {
+		t.Fatal("runner ID does not change for a different listener port")
+	}
+}
+
+func TestShutdownWorkflowsWithoutLocalRunsSucceeds(t *testing.T) {
+	cfg := newTestConfig(t)
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+	if err := a.ShutdownWorkflows(t.Context()); err != nil {
+		t.Fatalf("ShutdownWorkflows without local runs returned error: %v", err)
 	}
 }

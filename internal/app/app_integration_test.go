@@ -1,0 +1,128 @@
+package app_test
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dracory/noderun/internal/app"
+	"github.com/dracory/noderun/internal/config"
+	"github.com/dracory/noderun/internal/routes"
+	"github.com/dracory/nodestore"
+)
+
+func integrationConfig(t *testing.T) config.ConfigInterface {
+	t.Helper()
+	dataDir := t.TempDir()
+	t.Setenv("NODERUN_DATA_DIR", dataDir)
+	t.Setenv("APP_ENV", "testing")
+	t.Setenv("DB_DRIVER", "sqlite")
+	t.Setenv("DB_DATABASE", filepath.Join(dataDir, "noderun.db"))
+	cfg, err := config.NewFromEnv()
+	if err != nil {
+		t.Fatalf("config.NewFromEnv failed: %v", err)
+	}
+	return cfg
+}
+
+func hookWorkflow() nodestore.WorkflowInterface {
+	wf := nodestore.NewWorkflow("restart hook")
+	wf.AddNode(nodestore.NewNode("trigger", "httpTrigger").SetData(map[string]any{
+		"method": "POST", "path": "/hook", "listener": "main",
+	}))
+	wf.AddNode(nodestore.NewNode("template", "template").SetData(map[string]any{
+		"syntax": "plain", "template": "restart-ok", "field": "payload", "fieldType": "msg", "output": "str",
+	}))
+	wf.AddNode(nodestore.NewNode("response", "httpResponse").SetData(map[string]any{}))
+	wf.AddEdge(nodestore.NewEdge("edge-1", "trigger", "template"))
+	wf.AddEdge(nodestore.NewEdge("edge-2", "template", "response"))
+	return wf
+}
+
+func postHook(t *testing.T, client *http.Client, url string) string {
+	t.Helper()
+	resp, err := client.Post(url+"/hook", "application/json", strings.NewReader(`{"name":"noderun"}`))
+	if err != nil {
+		t.Fatalf("POST /hook failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /hook status = %d, body %s", resp.StatusCode, body)
+	}
+	return string(body)
+}
+
+func TestMainListenerFlowSurvivesApplicationRestart(t *testing.T) {
+	cfg := integrationConfig(t)
+	first, err := app.New(cfg)
+	if err != nil {
+		t.Fatalf("first app.New failed: %v", err)
+	}
+
+	ctx := context.Background()
+	wf := hookWorkflow()
+	if err := first.GetNodeStore().WorkflowCreate(ctx, wf); err != nil {
+		t.Fatalf("WorkflowCreate failed: %v", err)
+	}
+	if _, err := first.GetWorkflowEngine().DeployWorkflow(ctx, wf, nodestore.NewMessage()); err != nil {
+		t.Fatalf("DeployWorkflow failed: %v", err)
+	}
+	wf.SetDeployed(true)
+	if err := first.GetNodeStore().WorkflowUpdate(ctx, wf); err != nil {
+		t.Fatalf("WorkflowUpdate failed: %v", err)
+	}
+
+	firstServer := httptest.NewServer(routes.Router(first))
+	if got := postHook(t, firstServer.Client(), firstServer.URL); got != "restart-ok" {
+		t.Fatalf("first response = %q", got)
+	}
+	firstServer.Close()
+	if err := first.ShutdownWorkflows(ctx); err != nil {
+		t.Fatalf("ShutdownWorkflows failed: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("first Close failed: %v", err)
+	}
+
+	second, err := app.New(cfg)
+	if err != nil {
+		t.Fatalf("second app.New failed: %v", err)
+	}
+	defer func() { _ = second.Close() }()
+	secondServer := httptest.NewServer(routes.Router(second))
+	defer secondServer.Close()
+
+	deadline := time.Now().Add(5 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		func() {
+			resp, err := secondServer.Client().Post(secondServer.URL+"/hook", "application/json", strings.NewReader(`{"name":"noderun"}`))
+			if err != nil {
+				lastErr = err
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			body, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode == http.StatusOK && string(body) == "restart-ok" {
+				lastErr = nil
+				return
+			}
+			lastErr = fmt.Errorf("status %d body %q", resp.StatusCode, body)
+		}()
+		if lastErr == nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("restarted app did not resume deployed workflow: %v", lastErr)
+}

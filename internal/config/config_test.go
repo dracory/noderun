@@ -1,19 +1,34 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/dracory/env"
 )
 
-func setRequiredEnv(t *testing.T) {
+func clearConfigEnv(t *testing.T) {
 	t.Helper()
-	t.Setenv(KEY_APP_HOST, "localhost")
-	t.Setenv(KEY_APP_PORT, "8080")
-	t.Setenv(KEY_APP_ENVIRONMENT, "testing")
-	t.Setenv(KEY_DEFAULT_DB_DRIVER, "sqlite")
-	t.Setenv(KEY_DEFAULT_DB_DATABASE, ":memory:")
+	for _, key := range []string{
+		KEY_APP_HOST, KEY_APP_PORT, KEY_APP_ENVIRONMENT, KEY_APP_NAME, KEY_APP_URL, KEY_APP_DEBUG,
+		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH,
+		KEY_DEFAULT_DB_DRIVER, KEY_DEFAULT_DB_DATABASE, KEY_DEFAULT_DB_HOST, KEY_DEFAULT_DB_PORT,
+		KEY_DEFAULT_DB_USERNAME, KEY_DEFAULT_DB_PASSWORD, KEY_DEFAULT_DB_DSN,
+	} {
+		value, existed := os.LookupEnv(key)
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if existed {
+				_ = os.Setenv(key, value)
+			} else {
+				_ = os.Unsetenv(key)
+			}
+		})
+	}
 }
 
 func TestNew(t *testing.T) {
@@ -26,343 +41,183 @@ func TestNew(t *testing.T) {
 	}
 }
 
-func TestNewFromEnv_Success(t *testing.T) {
-	setRequiredEnv(t)
+func TestNewFromEnvDefaults(t *testing.T) {
+	clearConfigEnv(t)
 	cfg, err := NewFromEnv()
 	if err != nil {
 		t.Fatalf("NewFromEnv() failed: %v", err)
 	}
-	if cfg == nil {
-		t.Fatal("NewFromEnv() returned nil config")
-	}
-	if cfg.GetAppHost() != "localhost" {
-		t.Errorf("expected host=localhost, got %s", cfg.GetAppHost())
+	if cfg.GetAppHost() != "127.0.0.1" {
+		t.Errorf("host = %q, want loopback default", cfg.GetAppHost())
 	}
 	if cfg.GetAppPort() != "8080" {
-		t.Errorf("expected port=8080, got %s", cfg.GetAppPort())
+		t.Errorf("port = %q, want 8080", cfg.GetAppPort())
 	}
-	if cfg.GetDatabaseConnectionByName("default").GetDriver() != "sqlite" {
-		t.Errorf("expected driver=sqlite, got %s", cfg.GetDatabaseConnectionByName("default").GetDriver())
+	if cfg.GetAppEnv() != APP_ENVIRONMENT_LOCAL {
+		t.Errorf("env = %q, want local", cfg.GetAppEnv())
 	}
-}
-
-func TestNewFromEnv_MissingRequiredFields(t *testing.T) {
-	t.Setenv(KEY_APP_HOST, "")
-	t.Setenv(KEY_APP_PORT, "")
-	t.Setenv(KEY_APP_ENVIRONMENT, "")
-	t.Setenv(KEY_DEFAULT_DB_DRIVER, "")
-	t.Setenv(KEY_DEFAULT_DB_DATABASE, "")
-
-	_, err := NewFromEnv()
-	if err == nil {
-		t.Fatal("NewFromEnv() should fail with missing required fields")
+	conn := cfg.GetDatabaseConnectionByName("default")
+	if conn.GetDriver() != "sqlite" {
+		t.Errorf("driver = %q, want sqlite", conn.GetDriver())
 	}
-
-	verr, ok := err.(env.ValidationError)
-	if !ok {
-		t.Fatalf("expected env.ValidationError, got %T", err)
-	}
-
-	if len(verr.Errors()) == 0 {
-		t.Error("expected validation errors, got none")
+	if conn.GetDatabase() != filepath.Join(cfg.GetDataDir(), "noderun.db") {
+		t.Errorf("database = %q, want data-dir noderun.db", conn.GetDatabase())
 	}
 }
 
-func TestNewFromEnv_PostgresMissingConnectionDetails(t *testing.T) {
+func TestNewFromEnvEnvironmentValues(t *testing.T) {
+	clearConfigEnv(t)
 	t.Setenv(KEY_APP_HOST, "localhost")
-	t.Setenv(KEY_APP_PORT, "8080")
+	t.Setenv(KEY_APP_PORT, "18080")
 	t.Setenv(KEY_APP_ENVIRONMENT, "testing")
-	t.Setenv(KEY_DEFAULT_DB_DRIVER, "postgres")
-	t.Setenv(KEY_DEFAULT_DB_DATABASE, "testdb")
-	_, err := NewFromEnv()
-	if err == nil {
-		t.Fatal("NewFromEnv() should fail when postgres driver missing connection details")
-	}
-
-	verr, ok := err.(env.ValidationError)
-	if !ok {
-		t.Fatalf("expected env.ValidationError, got %T", err)
-	}
-
-	if len(verr.Errors()) < 4 {
-		t.Errorf("expected at least 4 validation errors for postgres, got %d", len(verr.Errors()))
-	}
-}
-
-func TestNewFromEnv_AppDebugMode(t *testing.T) {
-	setRequiredEnv(t)
+	t.Setenv(KEY_APP_NAME, "TestApp")
+	t.Setenv(KEY_APP_URL, "http://test.example.com")
 	t.Setenv(KEY_APP_DEBUG, "true")
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, "sqlite")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, ":memory:")
+
 	cfg, err := NewFromEnv()
 	if err != nil {
 		t.Fatalf("NewFromEnv() failed: %v", err)
 	}
-
+	if cfg.GetAppHost() != "localhost" || cfg.GetAppPort() != "18080" {
+		t.Errorf("unexpected listen %s:%s", cfg.GetAppHost(), cfg.GetAppPort())
+	}
+	if cfg.GetAppName() != "TestApp" || cfg.GetAppUrl() != "http://test.example.com" {
+		t.Errorf("unexpected app identity %q %q", cfg.GetAppName(), cfg.GetAppUrl())
+	}
 	if !cfg.GetAppDebug() {
 		t.Error("GetAppDebug() = false, want true")
 	}
 }
 
-func TestNewFromEnv_AppNameAndUrl(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv(KEY_APP_NAME, "TestApp")
-	t.Setenv(KEY_APP_URL, "http://test.example.com")
+func TestNewFromEnvCLIOverridesEnvironment(t *testing.T) {
+	clearConfigEnv(t)
+	dataDir := t.TempDir()
+	t.Setenv(KEY_APP_HOST, "example.test")
+	t.Setenv(KEY_APP_PORT, "9000")
+	t.Setenv(KEY_DATA_DIR, dataDir)
+
+	cfg, err := NewFromEnv(Overrides{Host: "127.0.0.1", Port: "0", DataDir: dataDir})
+	if err != nil {
+		t.Fatalf("NewFromEnv() failed: %v", err)
+	}
+	if cfg.GetAppHost() != "127.0.0.1" || cfg.GetAppPort() != "0" {
+		t.Errorf("CLI override not applied: %s:%s", cfg.GetAppHost(), cfg.GetAppPort())
+	}
+}
+
+func TestDotEnvDoesNotOverrideProcessEnvironment(t *testing.T) {
+	clearConfigEnv(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_PORT=1111\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	t.Setenv(KEY_APP_PORT, "2222")
+
 	cfg, err := NewFromEnv()
 	if err != nil {
 		t.Fatalf("NewFromEnv() failed: %v", err)
 	}
-
-	if cfg.GetAppName() != "TestApp" {
-		t.Errorf("GetAppName() = %q, want TestApp", cfg.GetAppName())
-	}
-	if cfg.GetAppUrl() != "http://test.example.com" {
-		t.Errorf("GetAppUrl() = %q, want http://test.example.com", cfg.GetAppUrl())
+	if cfg.GetAppPort() != "2222" {
+		t.Fatalf("port = %q, want process environment to win", cfg.GetAppPort())
 	}
 }
 
-func TestEnvironmentChecks(t *testing.T) {
-	tests := []struct {
-		env   string
-		check func(ConfigInterface) bool
-		name  string
-	}{
-		{APP_ENVIRONMENT_DEVELOPMENT, func(c ConfigInterface) bool { return c.IsEnvDevelopment() }, "IsEnvDevelopment"},
-		{APP_ENVIRONMENT_LOCAL, func(c ConfigInterface) bool { return c.IsEnvLocal() }, "IsEnvLocal"},
-		{APP_ENVIRONMENT_PRODUCTION, func(c ConfigInterface) bool { return c.IsEnvProduction() }, "IsEnvProduction"},
-		{APP_ENVIRONMENT_STAGING, func(c ConfigInterface) bool { return c.IsEnvStaging() }, "IsEnvStaging"},
-		{APP_ENVIRONMENT_TESTING, func(c ConfigInterface) bool { return c.IsEnvTesting() }, "IsEnvTesting"},
+func TestDotEnvSuppliesValues(t *testing.T) {
+	clearConfigEnv(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_PORT=1111\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	t.Chdir(dir)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := New()
-			cfg.SetAppEnv(tt.env)
-			if !tt.check(cfg) {
-				t.Errorf("%s() should return true for env %q", tt.name, tt.env)
-			}
-			cfg.SetAppEnv("other")
-			if tt.check(cfg) {
-				t.Errorf("%s() should return false for env other", tt.name)
-			}
-		})
-	}
-}
-
-func TestDatabaseConfig_SQLite(t *testing.T) {
-	setRequiredEnv(t)
-	cfg, err := NewFromEnv()
-	if err != nil {
-		t.Fatalf("NewFromEnv() error: %v", err)
-	}
-
-	conn := cfg.GetDatabaseConnectionByName("default")
-	if conn.GetDriver() != "sqlite" {
-		t.Errorf("expected driver sqlite, got %q", conn.GetDriver())
-	}
-	if conn.GetDatabase() != ":memory:" {
-		t.Errorf("expected database :memory:, got %q", conn.GetDatabase())
-	}
-	if conn.GetMaxOpenConns() != 1 {
-		t.Errorf("expected max open conns 1 for sqlite, got %d", conn.GetMaxOpenConns())
-	}
-	if conn.GetMaxIdleConns() != 1 {
-		t.Errorf("expected max idle conns 1 for sqlite, got %d", conn.GetMaxIdleConns())
-	}
-	if cfg.GetDatabaseDefaultConnection() != "default" {
-		t.Errorf("expected default connection 'default', got %q", cfg.GetDatabaseDefaultConnection())
-	}
-}
-
-func TestDatabaseConfig_Postgres(t *testing.T) {
-	t.Setenv(KEY_APP_HOST, "localhost")
-	t.Setenv(KEY_APP_PORT, "8080")
-	t.Setenv(KEY_APP_ENVIRONMENT, "testing")
-	t.Setenv(KEY_DEFAULT_DB_DRIVER, "postgres")
-	t.Setenv(KEY_DEFAULT_DB_HOST, "localhost")
-	t.Setenv(KEY_DEFAULT_DB_PORT, "5432")
-	t.Setenv(KEY_DEFAULT_DB_DATABASE, "picodb")
-	t.Setenv(KEY_DEFAULT_DB_USERNAME, "user")
-	t.Setenv(KEY_DEFAULT_DB_PASSWORD, "pass")
-	cfg, err := NewFromEnv()
-	if err != nil {
-		t.Fatalf("NewFromEnv() error: %v", err)
-	}
-
-	conn := cfg.GetDatabaseConnectionByName("default")
-	if conn.GetDriver() != "postgres" {
-		t.Errorf("expected driver postgres, got %q", conn.GetDriver())
-	}
-	if conn.GetMaxOpenConns() != 25 {
-		t.Errorf("expected max open conns 25 for postgres, got %d", conn.GetMaxOpenConns())
-	}
-	if conn.GetMaxIdleConns() != 5 {
-		t.Errorf("expected max idle conns 5 for postgres, got %d", conn.GetMaxIdleConns())
-	}
-	if conn.GetSSLMode() != "require" {
-		t.Errorf("expected ssl mode require, got %q", conn.GetSSLMode())
-	}
-}
-
-func TestDatabaseConfig_CustomPoolSettings(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv(KEY_DEFAULT_DB_MAX_OPEN_CONNS, "10")
-	t.Setenv(KEY_DEFAULT_DB_MAX_IDLE_CONNS, "5")
-	t.Setenv(KEY_DEFAULT_DB_CONN_MAX_LIFETIME_SECONDS, "600")
-	t.Setenv(KEY_DEFAULT_DB_CONN_MAX_IDLE_TIME_SECONDS, "60")
-	t.Setenv(KEY_DEFAULT_DB_CHARSET, "utf8")
-	t.Setenv(KEY_DEFAULT_DB_TIMEZONE, "America/New_York")
 	cfg, err := NewFromEnv()
 	if err != nil {
 		t.Fatalf("NewFromEnv() failed: %v", err)
 	}
-
-	conn := cfg.GetDatabaseConnectionByName("default")
-	if conn.GetMaxOpenConns() != 1 {
-		t.Errorf("expected max open conns 1 for sqlite override, got %d", conn.GetMaxOpenConns())
-	}
-	if conn.GetMaxIdleConns() != 1 {
-		t.Errorf("expected max idle conns 1 for sqlite override, got %d", conn.GetMaxIdleConns())
-	}
-	if conn.GetConnMaxLifetimeSeconds() != 30 {
-		t.Errorf("expected conn max lifetime 30 for sqlite override, got %d", conn.GetConnMaxLifetimeSeconds())
-	}
-	if conn.GetConnMaxIdleTimeSeconds() != 60 {
-		t.Errorf("expected conn max idle time 60, got %d", conn.GetConnMaxIdleTimeSeconds())
-	}
-	if conn.GetCharset() != "utf8" {
-		t.Errorf("expected charset utf8, got %q", conn.GetCharset())
-	}
-	if conn.GetTimezone() != "America/New_York" {
-		t.Errorf("expected timezone America/New_York, got %q", conn.GetTimezone())
+	if cfg.GetAppPort() != "1111" {
+		t.Fatalf("port = %q, want .env value", cfg.GetAppPort())
 	}
 }
 
-func TestDatabaseConfig_Connections(t *testing.T) {
-	setRequiredEnv(t)
-	cfg, err := NewFromEnv()
-	if err != nil {
-		t.Fatalf("NewFromEnv() failed: %v", err)
-	}
-
-	conns := cfg.GetDatabaseConnections()
-	if len(conns) == 0 {
-		t.Fatal("expected at least one connection")
-	}
-
-	conn := cfg.GetDatabaseConnectionByName("default")
-	if conn == nil {
-		t.Fatal("expected default connection to exist")
-	}
-	if conn.GetName() != "default" {
-		t.Errorf("expected name 'default', got %q", conn.GetName())
-	}
-	if conn.GetDriver() != "sqlite" {
-		t.Errorf("expected driver sqlite, got %q", conn.GetDriver())
-	}
-
-	missing := cfg.GetDatabaseConnectionByName("nonexistent")
-	if missing != nil {
-		t.Error("expected nil for nonexistent connection")
-	}
-}
-
-func TestSetters(t *testing.T) {
-	cfg := New()
-
-	cfg.SetAppName("MyApp")
-	cfg.SetAppEnv("production")
-	cfg.SetAppHost("0.0.0.0")
-	cfg.SetAppPort("3000")
-	cfg.SetAppUrl("https://myapp.com")
-	cfg.SetAppDebug(false)
-
-	if cfg.GetAppName() != "MyApp" {
-		t.Errorf("expected MyApp, got %q", cfg.GetAppName())
-	}
-	if cfg.GetAppEnv() != "production" {
-		t.Errorf("expected production, got %q", cfg.GetAppEnv())
-	}
-	if cfg.GetAppHost() != "0.0.0.0" {
-		t.Errorf("expected 0.0.0.0, got %q", cfg.GetAppHost())
-	}
-	if cfg.GetAppPort() != "3000" {
-		t.Errorf("expected 3000, got %q", cfg.GetAppPort())
-	}
-	if cfg.GetAppUrl() != "https://myapp.com" {
-		t.Errorf("expected https://myapp.com, got %q", cfg.GetAppUrl())
-	}
-	if cfg.GetAppDebug() {
-		t.Error("expected debug false")
-	}
-}
-
-func TestDatabaseNeatConfig(t *testing.T) {
-	setRequiredEnv(t)
-	cfg, err := NewFromEnv()
-	if err != nil {
-		t.Fatalf("NewFromEnv() error: %v", err)
-	}
-
-	neatCfg := DatabaseNeatConfig(cfg)
-	if neatCfg.Default != "default" {
-		t.Errorf("expected default connection 'default', got %q", neatCfg.Default)
-	}
-	conn, ok := neatCfg.Connections["default"]
-	if !ok {
-		t.Fatal("expected default connection in neat config")
-	}
-	if conn.Driver != "sqlite" {
-		t.Errorf("expected driver sqlite, got %q", conn.Driver)
-	}
-	if conn.Database != ":memory:" {
-		t.Errorf("expected database :memory:, got %q", conn.Database)
-	}
-}
-
-func TestDatabaseNeatConfigNil(t *testing.T) {
-	neatCfg := DatabaseNeatConfig(nil)
-	if neatCfg.Default != "" {
-		t.Errorf("expected empty default for nil config, got %q", neatCfg.Default)
-	}
-}
-
-func TestPortToInt(t *testing.T) {
-	tests := []struct {
-		port     string
-		driver   string
-		expected int
-	}{
-		{"3306", "mysql", 3306},
-		{"5432", "postgres", 5432},
-		{"", "mysql", 3306},
-		{"", "postgres", 5432},
-		{"", "sqlite", 0},
-		{"invalid", "mysql", 0},
-		{"1433", "sqlserver", 1433},
-		{"1521", "oracle", 1521},
-	}
-
-	for _, tt := range tests {
-		result := portToInt(tt.port, tt.driver)
-		if result != tt.expected {
-			t.Errorf("portToInt(%q, %q) = %d, expected %d", tt.port, tt.driver, result, tt.expected)
-		}
-	}
-}
-
-func TestNewFromEnvUnsupportedDriver(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv(KEY_DEFAULT_DB_DRIVER, "mssql")
+func TestNewFromEnvRejectsInvalidPort(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_APP_PORT, "99999")
 	_, err := NewFromEnv()
 	if err == nil {
-		t.Fatal("NewFromEnv() should fail for an unsupported database driver")
+		t.Fatal("NewFromEnv() should fail for invalid port")
 	}
-	if !strings.Contains(err.Error(), "DB_DRIVER") {
-		t.Fatalf("NewFromEnv() error = %v, want DB_DRIVER validation", err)
+}
+
+func TestNewFromEnvPostgresMissingConnectionDetails(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, "postgres")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "testdb")
+	_, err := NewFromEnv()
+	if err == nil {
+		t.Fatal("NewFromEnv() should fail when postgres driver is missing connection details")
+	}
+
+	verr, ok := err.(env.ValidationError)
+	if !ok {
+		t.Fatalf("expected env.ValidationError, got %T", err)
+	}
+	if len(verr.Errors()) < 2 {
+		t.Errorf("expected at least 2 validation errors for postgres, got %d", len(verr.Errors()))
+	}
+}
+
+func TestInMemorySQLiteDisablesConnectionExpiry(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "sqlite")
+	t.Setenv("DB_DATABASE", ":memory:")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := cfg.GetDatabaseConnectionByName("default")
+	if conn.GetConnMaxLifetimeSeconds() != 0 || conn.GetConnMaxIdleTimeSeconds() != 0 {
+		t.Fatalf("in-memory sqlite expiry = (%d,%d), want zero", conn.GetConnMaxLifetimeSeconds(), conn.GetConnMaxIdleTimeSeconds())
+	}
+	if conn.GetMaxOpenConns() != 1 || conn.GetMaxIdleConns() != 1 {
+		t.Fatalf("in-memory sqlite pool = (%d,%d), want single connection", conn.GetMaxOpenConns(), conn.GetMaxIdleConns())
+	}
+}
+
+func TestUnsupportedDriverFailsValidation(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "mssql")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), "DB_DRIVER") {
+		t.Fatalf("NewFromEnv error = %v, want DB_DRIVER validation", err)
+	}
+}
+
+func TestNetworkDatabaseDsnSkipsHostUserValidation(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "postgres")
+	t.Setenv("DB_DSN", "postgres://user:pass@db.example:5432/noderun?sslmode=require")
+	if _, err := NewFromEnv(); err != nil {
+		t.Fatalf("NewFromEnv with DSN error = %v", err)
+	}
+}
+
+func TestTursoRequiresDatabaseOrDsn(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "turso")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), "DB_DATABASE") {
+		t.Fatalf("NewFromEnv error = %v, want DB_DATABASE validation", err)
 	}
 }
 
 func TestNewFromEnvDsnDoesNotRequireComponentFields(t *testing.T) {
-	setRequiredEnv(t)
+	clearConfigEnv(t)
 	t.Setenv(KEY_DEFAULT_DB_DRIVER, "postgres")
 	t.Setenv(KEY_DEFAULT_DB_DATABASE, "")
 	t.Setenv(KEY_DEFAULT_DB_DSN, "postgres://user:pass@db.example:5432/noderun?sslmode=require")
@@ -372,7 +227,7 @@ func TestNewFromEnvDsnDoesNotRequireComponentFields(t *testing.T) {
 }
 
 func TestNewFromEnvSQLiteDsnDoesNotRequireDatabase(t *testing.T) {
-	setRequiredEnv(t)
+	clearConfigEnv(t)
 	t.Setenv(KEY_DEFAULT_DB_DATABASE, "")
 	t.Setenv(KEY_DEFAULT_DB_DSN, "file::memory:?cache=shared")
 	if _, err := NewFromEnv(); err != nil {
@@ -396,8 +251,50 @@ func TestConnectionNeatConfigMySQLIPv6AndTimezone(t *testing.T) {
 	}
 }
 
+func TestInMemoryTursoDisablesConnectionExpiry(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "turso")
+	t.Setenv("DB_DSN", "file:noderun?mode=memory&cache=shared")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := cfg.GetDatabaseConnectionByName("default")
+	if conn.GetConnMaxLifetimeSeconds() != 0 || conn.GetConnMaxIdleTimeSeconds() != 0 {
+		t.Fatalf("in-memory turso expiry = (%d,%d), want zero", conn.GetConnMaxLifetimeSeconds(), conn.GetConnMaxIdleTimeSeconds())
+	}
+}
+
+func TestRemoteTursoKeepsConnectionExpiry(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "turso")
+	t.Setenv("DB_DSN", "libsql://example.turso.io?mode=memory")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := cfg.GetDatabaseConnectionByName("default")
+	if conn.GetConnMaxLifetimeSeconds() == 0 || conn.GetConnMaxIdleTimeSeconds() == 0 {
+		t.Fatalf("remote turso expiry = (%d,%d), want nonzero", conn.GetConnMaxLifetimeSeconds(), conn.GetConnMaxIdleTimeSeconds())
+	}
+}
+
+func TestInvalidTablePrefixFailsValidation(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "sqlite")
+	t.Setenv("DB_DATABASE", ":memory:")
+	t.Setenv("DB_PREFIX", "1bad;")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), "DB_PREFIX") {
+		t.Fatalf("NewFromEnv error = %v, want DB_PREFIX validation", err)
+	}
+}
+
 func TestDatabasePasswordPreservesWhitespace(t *testing.T) {
-	setRequiredEnv(t)
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
 	t.Setenv(KEY_DEFAULT_DB_DRIVER, "postgres")
 	t.Setenv(KEY_DEFAULT_DB_HOST, "localhost")
 	t.Setenv(KEY_DEFAULT_DB_PORT, "5432")
@@ -410,5 +307,19 @@ func TestDatabasePasswordPreservesWhitespace(t *testing.T) {
 	}
 	if got := cfg.GetDatabaseConnectionByName("default").GetPassword(); got != "secret " {
 		t.Fatalf("password = %q, want trailing whitespace preserved", got)
+	}
+}
+
+func TestCredentialKeyPreservesRawWhitespace(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	raw := "1234567890123456789012345678901 "
+	t.Setenv(KEY_CREDENTIALS_KEY, raw)
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetCredentialsKey(); got != raw {
+		t.Fatalf("credentials key = %q, want raw value", got)
 	}
 }

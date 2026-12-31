@@ -1,53 +1,57 @@
 package config
 
-// ============================================================================
-// Environment Constants
-// ============================================================================
+// Application environment names.
+const (
+	APP_ENVIRONMENT_DEVELOPMENT = "development"
+	APP_ENVIRONMENT_LOCAL       = "local"
+	APP_ENVIRONMENT_PRODUCTION  = "production"
+	APP_ENVIRONMENT_STAGING     = "staging"
+	APP_ENVIRONMENT_TESTING     = "testing"
+)
 
-const APP_ENVIRONMENT_DEVELOPMENT = "development"
-const APP_ENVIRONMENT_LOCAL = "local"
-const APP_ENVIRONMENT_PRODUCTION = "production"
-const APP_ENVIRONMENT_STAGING = "staging"
-const APP_ENVIRONMENT_TESTING = "testing"
+// Database driver names.
+const (
+	driverSQLite   = "sqlite"
+	driverTurso    = "turso"
+	driverMySQL    = "mysql"
+	driverPostgres = "postgres"
 
-// ============================================================================
-// Database Driver Constants
-// ============================================================================
+	defaultConnectionName = "default"
+)
 
-const driverSQLite = "sqlite"
-const driverTurso = "turso"
-const driverMySQL = "mysql"
-const driverPostgres = "postgres"
-const defaultConnectionName = "default"
+// Application environment variable keys.
+const (
+	KEY_APP_DEBUG       = "APP_DEBUG"
+	KEY_APP_ENVIRONMENT = "APP_ENV"
+	KEY_APP_NAME        = "APP_NAME"
+	KEY_APP_URL         = "APP_URL"
+	KEY_APP_HOST        = "APP_HOST"
+	KEY_APP_PORT        = "APP_PORT"
+)
 
-// ============================================================================
-// App Environment Variable Keys
-// ============================================================================
+// NodeRun environment variable keys.
+const (
+	KEY_DATA_DIR            = "NODERUN_DATA_DIR"
+	KEY_CREDENTIALS_KEY     = "NODERUN_CREDENTIALS_KEY"
+	KEY_ADMIN_PASSWORD      = "NODERUN_ADMIN_PASSWORD"
+	KEY_ADMIN_PASSWORD_HASH = "NODERUN_ADMIN_PASSWORD_HASH"
+)
 
-const KEY_APP_DEBUG = "APP_DEBUG"
-const KEY_APP_ENVIRONMENT = "APP_ENV"
-const KEY_APP_NAME = "APP_NAME"
-const KEY_APP_URL = "APP_URL"
-const KEY_APP_HOST = "APP_HOST"
-const KEY_APP_PORT = "APP_PORT"
-
-// ============================================================================
-// Database Environment Variable Keys
-// ============================================================================
-
-// Keys for the default database connection
-const KEY_DEFAULT_DB_DRIVER = "DB_DRIVER"
-const KEY_DEFAULT_DB_HOST = "DB_HOST"
-const KEY_DEFAULT_DB_PORT = "DB_PORT"
-const KEY_DEFAULT_DB_DATABASE = "DB_DATABASE"
-const KEY_DEFAULT_DB_USERNAME = "DB_USERNAME"
-const KEY_DEFAULT_DB_PASSWORD = "DB_PASSWORD"
-const KEY_DEFAULT_DB_SSL_MODE = "DB_SSL_MODE"
-const KEY_DEFAULT_DB_CHARSET = "DB_CHARSET"
-const KEY_DEFAULT_DB_TIMEZONE = "DB_TIMEZONE"
-const KEY_DEFAULT_DB_DSN = "DB_DSN"
-const KEY_DEFAULT_DB_PREFIX = "DB_PREFIX"
-const KEY_DEFAULT_DB_MAX_OPEN_CONNS = "DB_MAX_OPEN_CONNS"
-const KEY_DEFAULT_DB_MAX_IDLE_CONNS = "DB_MAX_IDLE_CONNS"
-const KEY_DEFAULT_DB_CONN_MAX_LIFETIME_SECONDS = "DB_CONN_MAX_LIFETIME_SECONDS"
-const KEY_DEFAULT_DB_CONN_MAX_IDLE_TIME_SECONDS = "DB_CONN_MAX_IDLE_TIME_SECONDS"
+// Database environment variable keys for the default connection.
+const (
+	KEY_DEFAULT_DB_DRIVER                     = "DB_DRIVER"
+	KEY_DEFAULT_DB_HOST                       = "DB_HOST"
+	KEY_DEFAULT_DB_PORT                       = "DB_PORT"
+	KEY_DEFAULT_DB_DATABASE                   = "DB_DATABASE"
+	KEY_DEFAULT_DB_USERNAME                   = "DB_USERNAME"
+	KEY_DEFAULT_DB_PASSWORD                   = "DB_PASSWORD"
+	KEY_DEFAULT_DB_SSL_MODE                   = "DB_SSL_MODE"
+	KEY_DEFAULT_DB_CHARSET                    = "DB_CHARSET"
+	KEY_DEFAULT_DB_TIMEZONE                   = "DB_TIMEZONE"
+	KEY_DEFAULT_DB_DSN                        = "DB_DSN"
+	KEY_DEFAULT_DB_PREFIX                     = "DB_PREFIX"
+	KEY_DEFAULT_DB_MAX_OPEN_CONNS             = "DB_MAX_OPEN_CONNS"
+	KEY_DEFAULT_DB_MAX_IDLE_CONNS             = "DB_MAX_IDLE_CONNS"
+	KEY_DEFAULT_DB_CONN_MAX_LIFETIME_SECONDS  = "DB_CONN_MAX_LIFETIME_SECONDS"
+	KEY_DEFAULT_DB_CONN_MAX_IDLE_TIME_SECONDS = "DB_CONN_MAX_IDLE_TIME_SECONDS"
+)

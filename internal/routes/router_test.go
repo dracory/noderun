@@ -20,6 +20,7 @@ func newTestApp(t *testing.T) app.AppInterface {
 	t.Setenv("APP_ENV", "testing")
 	t.Setenv("APP_NAME", "NodeRunTest")
 	t.Setenv("APP_URL", "http://localhost:8080")
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", ":memory:")
 
@@ -51,8 +52,9 @@ func TestRouterHasRoutes(t *testing.T) {
 	}
 }
 
-func TestRootEndpoint(t *testing.T) {
+func TestRootEndpointServesAdmin(t *testing.T) {
 	a := newTestApp(t)
+	defer func() { _ = a.Close() }()
 	r := Router(a)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -65,11 +67,8 @@ func TestRootEndpoint(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-	if !strings.Contains(body, "noderun") {
-		t.Errorf("expected body to contain 'noderun', got %q", body)
-	}
-	if !strings.Contains(body, "running") {
-		t.Errorf("expected body to contain 'running', got %q", body)
+	if !strings.Contains(body, "Dashboard") {
+		t.Errorf("expected body to contain admin dashboard, got %q", body)
 	}
 }
 
@@ -107,16 +106,46 @@ func TestRouterImplementsInterface(t *testing.T) {
 	var _ = rtr.RouterInterface(r)
 }
 
-func TestRootEndpointAcceptsHead(t *testing.T) {
+func TestHeadMethodReachesCatchallUnchanged(t *testing.T) {
 	a := newTestApp(t)
-	r := Router(a)
-	req := httptest.NewRequest(http.MethodHead, "/", nil)
+	defer func() { _ = a.Close() }()
+	r := rtr.NewRouter()
+	r.AddBeforeMiddlewares(globalMiddlewares(a))
+	r.AddRoute(rtr.NewRoute().SetPath("/*").SetHandler(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("X-Test-Method", req.Method)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodHead, "/node-endpoint", nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("HEAD / status = %d, want 200", rec.Code)
+
+	if got := rec.Header().Get("X-Test-Method"); got != http.MethodHead {
+		t.Fatalf("handler method = %q, want HEAD", got)
 	}
-	if rec.Body.Len() != 0 {
-		t.Fatalf("HEAD / body length = %d, want 0", rec.Body.Len())
+}
+
+func TestNormalizedGzipEncodingDropsDeflateOnlyRequests(t *testing.T) {
+	if got := normalizedGzipEncoding("deflate"); got != "" {
+		t.Fatalf("normalized encoding = %q, want empty", got)
 	}
+}
+
+func TestNormalizedGzipEncodingPreservesFractionalQuality(t *testing.T) {
+	if got := normalizedGzipEncoding("deflate, gzip;q=0.5"); got != "gzip" {
+		t.Fatalf("normalized encoding = %q, want gzip", got)
+	}
+}
+
+func TestGzipCompressionDoesNotRewriteWorkflowRequestHeaders(t *testing.T) {
+	middleware := gzipCompression()
+	handler := middleware.Execute(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Accept-Encoding"); got != "br, gzip" {
+			t.Fatalf("workflow Accept-Encoding = %q, want original client header", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "br, gzip")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
 }

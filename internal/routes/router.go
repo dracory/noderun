@@ -1,8 +1,10 @@
+// Package routes assembles the HTTP router.
 package routes
 
 import (
 	"net/http"
-	"time"
+	"strconv"
+	"strings"
 
 	"github.com/dracory/noderun/internal/app"
 
@@ -10,18 +12,88 @@ import (
 	rtrMiddleware "github.com/dracory/rtr/middlewares"
 )
 
+func isWebsocketRequest(r *http.Request) bool {
+	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
+func skipWebsocket(name string, middleware rtr.MiddlewareInterface) rtr.MiddlewareInterface {
+	return rtr.NewMiddleware().SetName(name).SetHandler(func(next http.Handler) http.Handler {
+		wrapped := middleware.Execute(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isWebsocketRequest(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			wrapped.ServeHTTP(w, r)
+		})
+	})
+}
+
+func normalizedGzipEncoding(header string) string {
+	if header == "" {
+		return ""
+	}
+	gzipSeen := false
+	gzipAccepted := false
+	wildcardAccepted := false
+	for _, part := range strings.Split(header, ",") {
+		segments := strings.Split(strings.ToLower(part), ";")
+		token := strings.TrimSpace(segments[0])
+		accepted := true
+		for _, param := range segments[1:] {
+			name, value, ok := strings.Cut(strings.TrimSpace(param), "=")
+			if !ok || name != "q" {
+				continue
+			}
+			q, err := strconv.ParseFloat(value, 64)
+			accepted = err == nil && q > 0
+		}
+		switch token {
+		case "gzip":
+			gzipSeen = true
+			gzipAccepted = accepted
+		case "*":
+			wildcardAccepted = accepted
+		}
+	}
+	if gzipAccepted || (!gzipSeen && wildcardAccepted) {
+		return "gzip"
+	}
+	return ""
+}
+
+func gzipCompression() rtr.MiddlewareInterface {
+	compressor := rtrMiddleware.CompressMiddleware(5, "text/html", "text/css", "text/javascript", "application/javascript", "application/json")
+	return rtr.NewMiddleware().SetName("GzipCompression").SetHandler(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isWebsocketRequest(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			negotiation := r.Clone(r.Context())
+			negotiation.Header = r.Header.Clone()
+			if encoding := normalizedGzipEncoding(negotiation.Header.Get("Accept-Encoding")); encoding != "" {
+				negotiation.Header.Set("Accept-Encoding", encoding)
+			} else {
+				negotiation.Header.Del("Accept-Encoding")
+			}
+			preserveRequest := http.HandlerFunc(func(cw http.ResponseWriter, _ *http.Request) {
+				next.ServeHTTP(cw, r)
+			})
+			compressor.Execute(preserveRequest).ServeHTTP(w, negotiation)
+		})
+	})
+}
+
 func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 	middlewares := []rtr.MiddlewareInterface{
-		rtrMiddleware.CompressMiddleware(5, "text/html", "text/css"),
-		rtrMiddleware.CleanPathMiddleware(),
-		rtrMiddleware.RedirectSlashesMiddleware(),
-		rtrMiddleware.TimeoutMiddleware(30 * time.Second),
+		gzipCompression(),
 	}
 
 	if app.GetConfig() != nil && !app.GetConfig().IsEnvTesting() {
 		middlewares = append(middlewares,
-			rtrMiddleware.LoggerMiddleware(),
-			rtrMiddleware.RecoveryMiddleware(),
+			skipWebsocket("Logger", rtrMiddleware.LoggerMiddleware()),
+			skipWebsocket("Recovery", rtrMiddleware.RecoveryMiddleware()),
 		)
 	}
 
@@ -29,19 +101,16 @@ func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 }
 
 func routes(app app.AppInterface) []rtr.RouteInterface {
+	admin := app.GetNodeAdmin()
 	return []rtr.RouteInterface{
-		rtr.Get("/", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"name":"noderun","status":"running"}`))
-		}),
-		rtr.NewRoute().SetMethod(http.MethodHead).SetPath("/").SetHandler(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-		}),
+		rtr.NewRoute().SetPath("/*").SetHandler(admin.ServeHTTP),
 	}
 }
 
+// Router returns the root HTTP router. NodeRun deliberately does not use
+// pico's 30-second timeout middleware: listener:"main" node endpoints and
+// websocket connections are mounted dynamically under this same catch-all,
+// so a fixed deadline would cancel legitimate long-running node traffic.
 func Router(app app.AppInterface) rtr.RouterInterface {
 	r := rtr.NewRouter()
 
