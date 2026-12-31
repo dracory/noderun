@@ -136,8 +136,17 @@ func defaultConnectionFromEnv(env *envValidator, dataDir string) *databaseConnec
 	// Example: UTC, America/New_York, Europe/London
 	timezone := env.GetStringOrDefault(KEY_DEFAULT_DB_TIMEZONE, "UTC")
 
-	// SSL mode default for non-SQLite drivers
-	sslMode := env.GetStringOrDefault(KEY_DEFAULT_DB_SSL_MODE, "require")
+	// SSL mode default for non-SQLite drivers. Keep PostgreSQL's historical
+	// require fallback while defaulting MySQL/MariaDB to verified TLS.
+	sslModeDefault := "require"
+	if driver == driverMySQL {
+		sslModeDefault = "verify-full"
+	}
+	sslMode := strings.TrimSpace(env.GetStringOrDefault(KEY_DEFAULT_DB_SSL_MODE, sslModeDefault))
+	// PostgreSQL keeps an empty result empty so lib/pq environment fallback still applies.
+	if sslMode == "" && driver == driverMySQL {
+		sslMode = sslModeDefault
+	}
 	if isSQLiteLike(driver) {
 		sslMode = ""
 	}

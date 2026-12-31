@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dracory/env"
+	neatdb "github.com/dracory/neat/database/db"
 )
 
 func clearConfigEnv(t *testing.T) {
@@ -15,7 +16,7 @@ func clearConfigEnv(t *testing.T) {
 		KEY_APP_HOST, KEY_APP_PORT, KEY_APP_ENVIRONMENT, KEY_APP_NAME, KEY_APP_URL, KEY_APP_DEBUG,
 		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH, KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE, KEY_TRUST_PROXY,
 		KEY_DEFAULT_DB_DRIVER, KEY_DEFAULT_DB_DATABASE, KEY_DEFAULT_DB_HOST, KEY_DEFAULT_DB_PORT,
-		KEY_DEFAULT_DB_USERNAME, KEY_DEFAULT_DB_PASSWORD, KEY_DEFAULT_DB_DSN,
+		KEY_DEFAULT_DB_USERNAME, KEY_DEFAULT_DB_PASSWORD, KEY_DEFAULT_DB_DSN, KEY_DEFAULT_DB_SSL_MODE,
 	} {
 		value, existed := os.LookupEnv(key)
 		if err := os.Unsetenv(key); err != nil {
@@ -305,6 +306,93 @@ func TestConnectionNeatConfigMySQLIPv6AndTimezone(t *testing.T) {
 	}
 	if neatConfig.Loc != "America/New_York" {
 		t.Fatalf("Loc = %q, want configured timezone", neatConfig.Loc)
+	}
+}
+
+func TestConnectionNeatConfigMySQLDefaultBuildsVerifiedTLSDSN(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, driverMySQL)
+	t.Setenv(KEY_DEFAULT_DB_HOST, "db.example.com")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_USERNAME, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_PASSWORD, "secret")
+
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv() error = %v", err)
+	}
+	conn := cfg.GetDatabaseConnectionByName(defaultConnectionName)
+	if conn.GetSSLMode() != "verify-full" {
+		t.Fatalf("SSL mode = %q, want verify-full", conn.GetSSLMode())
+	}
+
+	neatConfig := connectionNeatConfig(conn)
+	dsn, err := neatdb.NewConfigBuilder(neatConfig).BuildDSN()
+	if err != nil {
+		t.Fatalf("BuildDSN() error = %v", err)
+	}
+	if !strings.Contains(dsn, "tls=true") {
+		t.Fatalf("MySQL DSN %q does not require verified TLS", dsn)
+	}
+}
+
+func TestWhitespaceMySQLSSLModeUsesSecureDefault(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, driverMySQL)
+	t.Setenv(KEY_DEFAULT_DB_HOST, "db.example.com")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_USERNAME, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_PASSWORD, "secret")
+	t.Setenv(KEY_DEFAULT_DB_SSL_MODE, "   ")
+
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv() error = %v", err)
+	}
+	conn := cfg.GetDatabaseConnectionByName(defaultConnectionName)
+	if conn.GetSSLMode() != "verify-full" {
+		t.Fatalf("MySQL SSL mode = %q, want verify-full", conn.GetSSLMode())
+	}
+}
+
+func TestPostgresDefaultSSLModeRemainsRequire(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, driverPostgres)
+	t.Setenv(KEY_DEFAULT_DB_HOST, "db.example.com")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_USERNAME, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_PASSWORD, "secret")
+
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv() error = %v", err)
+	}
+	conn := cfg.GetDatabaseConnectionByName(defaultConnectionName)
+	if conn.GetSSLMode() != "require" {
+		t.Fatalf("PostgreSQL SSL mode = %q, want require", conn.GetSSLMode())
+	}
+}
+
+func TestWhitespacePostgresSSLModePreservesDriverFallback(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, driverPostgres)
+	t.Setenv(KEY_DEFAULT_DB_HOST, "db.example.com")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_USERNAME, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_PASSWORD, "secret")
+	t.Setenv(KEY_DEFAULT_DB_SSL_MODE, "   ")
+
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv() error = %v", err)
+	}
+	conn := cfg.GetDatabaseConnectionByName(defaultConnectionName)
+	if conn.GetSSLMode() != "" {
+		t.Fatalf("PostgreSQL SSL mode = %q, want empty driver fallback", conn.GetSSLMode())
 	}
 }
 
