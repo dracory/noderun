@@ -6,12 +6,14 @@ require (
 	github.com/dracory/env v1.2.0
 	github.com/dracory/neat v0.68.0
 	github.com/dracory/rtr v1.9.0
-	github.com/dracory/websrv v0.4.0
+	github.com/go-sql-driver/mysql v1.10.1
+	github.com/lib/pq v1.12.3
 	github.com/tursodatabase/libsql-client-go v0.0.0-20260528064733-9d5d30a29a60
 	modernc.org/sqlite v1.64.0
 )
 
 require (
+	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
@@ -23,6 +25,7 @@ require (
 	github.com/dracory/envenc v1.5.0 // indirect
 	github.com/dracory/hb v1.88.0 // indirect
 	github.com/dracory/uid v1.9.0 // indirect
+	github.com/dracory/websrv v0.4.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jedib0t/go-pretty/v6 v6.8.3 // indirect

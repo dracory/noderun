@@ -198,21 +198,6 @@ func (c *configImplementation) defaultConnection() DatabaseConnectionConfigInter
 	return nil
 }
 
-// ensureDefaultConnection returns the default connection, creating one if none exists.
-func (c *configImplementation) ensureDefaultConnection() *databaseConnectionSettings {
-	if c.databaseConnections == nil {
-		c.databaseConnections = map[string]DatabaseConnectionConfigInterface{}
-	}
-	for _, conn := range c.databaseConnections {
-		if s, ok := conn.(*databaseConnectionSettings); ok && s.isDefault {
-			return s
-		}
-	}
-	s := &databaseConnectionSettings{name: defaultConnectionName, isDefault: true}
-	c.databaseConnections[defaultConnectionName] = s
-	return s
-}
-
 func (c *configImplementation) SetDatabaseDefaultConnection(v string) {
 	if v == "" {
 		return

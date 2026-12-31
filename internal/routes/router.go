@@ -13,7 +13,6 @@ import (
 func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 	middlewares := []rtr.MiddlewareInterface{
 		rtrMiddleware.CompressMiddleware(5, "text/html", "text/css"),
-		rtrMiddleware.GetHead(),
 		rtrMiddleware.CleanPathMiddleware(),
 		rtrMiddleware.RedirectSlashesMiddleware(),
 		rtrMiddleware.TimeoutMiddleware(30 * time.Second),
@@ -34,7 +33,11 @@ func routes(app app.AppInterface) []rtr.RouteInterface {
 		rtr.Get("/", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"name":"noderun","status":"running"}`))
+			_, _ = w.Write([]byte(`{"name":"noderun","status":"running"}`))
+		}),
+		rtr.NewRoute().SetMethod(http.MethodHead).SetPath("/").SetHandler(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
 		}),
 	}
 }

@@ -104,5 +104,19 @@ func TestRouterImplementsInterface(t *testing.T) {
 	a := newTestApp(t)
 	r := Router(a)
 
-	var _ rtr.RouterInterface = r
+	var _ = rtr.RouterInterface(r)
+}
+
+func TestRootEndpointAcceptsHead(t *testing.T) {
+	a := newTestApp(t)
+	r := Router(a)
+	req := httptest.NewRequest(http.MethodHead, "/", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HEAD / status = %d, want 200", rec.Code)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("HEAD / body length = %d, want 0", rec.Body.Len())
+	}
 }

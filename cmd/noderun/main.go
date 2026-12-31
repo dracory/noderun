@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -12,53 +15,67 @@ import (
 	"github.com/dracory/noderun/internal/app"
 	"github.com/dracory/noderun/internal/config"
 	"github.com/dracory/noderun/internal/routes"
-
-	"github.com/dracory/websrv"
 )
 
 func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "noderun:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	cfg, err := config.NewFromEnv()
 	if err != nil {
-		fmt.Printf("Failed to load config: %v\n", err)
-		return
+		return fmt.Errorf("load config: %w", err)
 	}
-
-	fmt.Printf("Starting %s v%s\n", cfg.GetAppName(), config.Version)
 
 	a, err := app.New(cfg)
 	if err != nil {
-		fmt.Printf("Failed to initialize app: %v\n", err)
-		return
+		return fmt.Errorf("initialize app: %w", err)
 	}
 	defer func() {
 		if err := a.Close(); err != nil {
-			slog.Error("Failed to close app", "error", err)
+			slog.Error("failed to close app", "error", err)
 		}
 	}()
 
-	server, err := websrv.Start(websrv.Options{
-		Host:    cfg.GetAppHost(),
-		Port:    cfg.GetAppPort(),
-		URL:     cfg.GetAppUrl(),
-		Handler: routes.Router(a).ServeHTTP,
-	})
-
+	address := net.JoinHostPort(cfg.GetAppHost(), cfg.GetAppPort())
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
-		fmt.Printf("Failed to start server: %v\n", err)
-		return
+		return fmt.Errorf("listen on %s: %w", address, err)
 	}
+
+	server := &http.Server{Handler: routes.Router(a)}
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- server.Serve(listener)
+	}()
 
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigs)
 
-	<-sigs
-	fmt.Println("Shutdown signal received")
+	a.GetLogger().Info("noderun started", "version", config.Version, "url", cfg.GetAppUrl(), "listen", listener.Addr().String())
 
-	if server != nil {
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer shutdownCancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			slog.Error("Server shutdown failed", "error", err)
+	select {
+	case err := <-serveErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("serve: %w", err)
 		}
+		return nil
+	case <-sigs:
 	}
+
+	a.GetLogger().Info("shutdown signal received")
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownErr := server.Shutdown(shutdownCtx)
+	shutdownCancel()
+	if shutdownErr != nil {
+		if err := server.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("close active HTTP connections: %w", err))
+		}
+		return fmt.Errorf("stop HTTP server: %w", shutdownErr)
+	}
+	return nil
 }

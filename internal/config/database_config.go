@@ -51,7 +51,7 @@ func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
 	//
 	// The name of the database to connect to.
 	// For sqlite, this is the file path (e.g., ./database.db or :memory:)
-	dbName := env.GetStringOrError(KEY_DEFAULT_DB_DATABASE, "set the database name")
+	dbName := env.GetString(KEY_DEFAULT_DB_DATABASE)
 
 	// Database Username
 	//
@@ -130,11 +130,16 @@ func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
 		sslMode = ""
 	}
 
-	if !isSQLiteLike(driver) {
-		env.RequireWhen(true, KEY_DEFAULT_DB_HOST, "required when `DB_DRIVER` is not sqlite", host)
-		env.RequireWhen(true, KEY_DEFAULT_DB_PORT, "required when `DB_DRIVER` is not sqlite", port)
-		env.RequireWhen(true, KEY_DEFAULT_DB_USERNAME, "required when `DB_DRIVER` is not sqlite", user)
-		env.RequireWhen(true, KEY_DEFAULT_DB_PASSWORD, "required when `DB_DRIVER` is not sqlite", pass)
+	if dsn == "" {
+		if isSQLiteLike(driver) {
+			env.RequireWhen(true, KEY_DEFAULT_DB_DATABASE, "required when DB_DSN is empty", dbName)
+		} else {
+			env.RequireWhen(true, KEY_DEFAULT_DB_HOST, "required when DB_DSN is empty", host)
+			env.RequireWhen(true, KEY_DEFAULT_DB_PORT, "required when DB_DSN is empty", port)
+			env.RequireWhen(true, KEY_DEFAULT_DB_DATABASE, "required when DB_DSN is empty", dbName)
+			env.RequireWhen(true, KEY_DEFAULT_DB_USERNAME, "required when DB_DSN is empty", user)
+			env.RequireWhen(true, KEY_DEFAULT_DB_PASSWORD, "required when DB_DSN is empty", pass)
+		}
 	}
 
 	return &databaseConnectionSettings{
