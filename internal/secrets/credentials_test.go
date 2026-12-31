@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -86,5 +87,16 @@ func TestConcurrentCredentialKeyCreationReusesSingleKey(t *testing.T) {
 				t.Fatal("concurrent creation produced different keys")
 			}
 		}
+	}
+}
+
+func TestDecodeKeyAcceptsRawKeyEndingInWhitespace(t *testing.T) {
+	raw := strings.Repeat("a", 31) + " "
+	key, err := DecodeKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(key) != raw {
+		t.Fatalf("raw key changed: %q", key)
 	}
 }

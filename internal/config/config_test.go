@@ -309,3 +309,17 @@ func TestDatabasePasswordPreservesWhitespace(t *testing.T) {
 		t.Fatalf("password = %q, want trailing whitespace preserved", got)
 	}
 }
+
+func TestCredentialKeyPreservesRawWhitespace(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	raw := "1234567890123456789012345678901 "
+	t.Setenv(KEY_CREDENTIALS_KEY, raw)
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetCredentialsKey(); got != raw {
+		t.Fatalf("credentials key = %q, want raw value", got)
+	}
+}
