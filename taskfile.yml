@@ -33,7 +33,7 @@ tasks:
   clean:
     desc: Clean build artifacts
     cmds:
-      - cmd: del /q bin\*.exe 2>nul
-        ignore_error: true
-      - cmd: del /q *.db *.db-shm *.db-wal 2>nul
-        ignore_error: true
+      - cmd: rm -rf bin tmp coverage.out
+        platforms: [linux, darwin]
+      - cmd: if exist bin rmdir /s /q bin & if exist tmp rmdir /s /q tmp & if exist coverage.out del /q coverage.out
+        platforms: [windows]
