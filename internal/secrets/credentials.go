@@ -16,14 +16,14 @@ const credentialKeyFile = "credentials.key"
 
 // DecodeKey decodes a 32-byte key supplied as hex, base64, or raw bytes.
 func DecodeKey(value string) ([]byte, error) {
-	value = strings.TrimSpace(value)
 	if value == "" {
 		return nil, errors.New("credential key is empty")
 	}
-	if decoded, err := hex.DecodeString(value); err == nil && len(decoded) == 32 {
+	trimmed := strings.TrimSpace(value)
+	if decoded, err := hex.DecodeString(trimmed); err == nil && len(decoded) == 32 {
 		return decoded, nil
 	}
-	if decoded, err := base64.StdEncoding.DecodeString(value); err == nil && len(decoded) == 32 {
+	if decoded, err := base64.StdEncoding.DecodeString(trimmed); err == nil && len(decoded) == 32 {
 		return decoded, nil
 	}
 	if len(value) == 32 {
