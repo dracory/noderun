@@ -11,8 +11,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -161,6 +163,23 @@ func readNewPassword(stdin *os.File, stderr io.Writer) (string, error) {
 	return password, nil
 }
 
+func useBoundPortInDerivedURL(cfg config.ConfigInterface, listener net.Listener) error {
+	if cfg.GetAppPort() != "0" || dracoryenv.GetString(config.KEY_APP_URL) != "" {
+		return nil
+	}
+	addr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("listener address %T is not TCP", listener.Addr())
+	}
+	parsed, err := url.Parse(cfg.GetAppUrl())
+	if err != nil {
+		return fmt.Errorf("parse derived application URL: %w", err)
+	}
+	parsed.Host = net.JoinHostPort(parsed.Hostname(), strconv.Itoa(addr.Port))
+	cfg.SetAppUrl(parsed.String())
+	return nil
+}
+
 func runServer(overrides config.Overrides) error {
 	cfg, err := config.NewFromEnv(overrides)
 	if err != nil {
@@ -171,6 +190,10 @@ func runServer(overrides config.Overrides) error {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", address, err)
+	}
+	if err := useBoundPortInDerivedURL(cfg, listener); err != nil {
+		_ = listener.Close()
+		return err
 	}
 
 	var tlsConfig *tls.Config

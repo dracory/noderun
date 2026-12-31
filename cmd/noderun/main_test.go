@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/dracory/noderun/internal/config"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -109,5 +112,46 @@ func TestHelpExitsSuccessfully(t *testing.T) {
 		if code := runCLI(args, nil, &stdout, &stderr); code != 0 {
 			t.Fatalf("runCLI(%v) exit = %d, want 0", args, code)
 		}
+	}
+}
+
+func TestBoundPortUpdatesDerivedURL(t *testing.T) {
+	t.Setenv(config.KEY_APP_URL, "")
+	t.Setenv(config.KEY_DATA_DIR, t.TempDir())
+	cfg, err := config.NewFromEnv(config.Overrides{Port: "0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	if err := useBoundPortInDerivedURL(cfg, listener); err != nil {
+		t.Fatal(err)
+	}
+	wantPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	if !strings.HasSuffix(cfg.GetAppUrl(), ":"+wantPort) {
+		t.Fatalf("AppUrl = %q, want bound port %s", cfg.GetAppUrl(), wantPort)
+	}
+}
+
+func TestBoundPortPreservesExplicitURL(t *testing.T) {
+	t.Setenv(config.KEY_DATA_DIR, t.TempDir())
+	t.Setenv(config.KEY_APP_URL, "https://flows.example.com")
+	cfg, err := config.NewFromEnv(config.Overrides{Port: "0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	if err := useBoundPortInDerivedURL(cfg, listener); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GetAppUrl() != "https://flows.example.com" {
+		t.Fatalf("AppUrl = %q, want explicit URL", cfg.GetAppUrl())
 	}
 }

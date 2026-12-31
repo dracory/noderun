@@ -8,7 +8,7 @@ The workflow engine, editor, node types, and persistence are provided by the Dra
 
 ### Prebuilt binary
 
-Download the `noderun` binary for your platform from the GitHub release page (`noderun.exe` on Windows), verify it against `SHA256SUMS` if desired, and place it on your `PATH`.
+Download the `noderun` archive for your platform from the GitHub release page (`.zip` on Windows, `.tar.gz` on Linux and macOS), verify it against `SHA256SUMS` if desired, extract it, and place the contained executable on your `PATH`. The Unix archives preserve the executable bit; if copying through another mechanism strips it, restore it with `chmod +x noderun`.
 
 Release binaries are built with `CGO_ENABLED=0` for:
 
