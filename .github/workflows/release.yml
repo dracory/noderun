@@ -63,7 +63,7 @@ jobs:
         run: |
           mkdir -p artifacts
           VERSION="${RELEASE_TAG#v}"
-          BINARY="noderun-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}"
+          BINARY="noderun${{ matrix.ext }}"
           go build -trimpath -ldflags="-s -w -X github.com/dracory/noderun/internal/config.Version=${VERSION}" -o "artifacts/${BINARY}" ./cmd/noderun
           if [[ "${{ matrix.goos }}" == "windows" ]]; then
             (cd artifacts && zip -q "noderun-${{ matrix.goos }}-${{ matrix.goarch }}.zip" "${BINARY}" && rm "${BINARY}")
