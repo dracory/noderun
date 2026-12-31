@@ -62,7 +62,7 @@ func defaultConnectionFromEnv(env *envValidator, dataDir string) *databaseConnec
 	//
 	// The password for authenticating with the database server.
 	// Not required when using sqlite.
-	pass := env.GetString(KEY_DEFAULT_DB_PASSWORD)
+	pass := secretString(KEY_DEFAULT_DB_PASSWORD)
 
 	// Direct DSN override
 	//
@@ -152,6 +152,9 @@ func defaultConnectionFromEnv(env *envValidator, dataDir string) *databaseConnec
 			env.RequireWhen(true, KEY_DEFAULT_DB_HOST, "required when DB_DSN is empty", host)
 			env.RequireWhen(true, KEY_DEFAULT_DB_DATABASE, "required when DB_DSN is empty", dbName)
 			env.RequireWhen(true, KEY_DEFAULT_DB_USERNAME, "required when DB_DSN is empty", user)
+			if pass == "" {
+				env.Add(fmt.Errorf("%s is required when DB_DSN is empty", KEY_DEFAULT_DB_PASSWORD))
+			}
 		}
 	}
 
