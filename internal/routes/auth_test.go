@@ -1,0 +1,53 @@
+package routes
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestUnauthenticatedAdminAPIAndNodeEndpointsAreRejected(t *testing.T) {
+	a := newTestApp(t)
+	defer a.Close()
+	server := httptest.NewServer(Router(a))
+	defer server.Close()
+	client := server.Client()
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+
+	t.Run("admin ui is not served", func(t *testing.T) {
+		resp, err := client.Get(server.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("GET / status = %d, want redirect", resp.StatusCode)
+		}
+		if location := resp.Header.Get("Location"); !strings.HasPrefix(location, "/login") {
+			t.Fatalf("GET / redirected to %q, want /login", location)
+		}
+	})
+
+	t.Run("api returns 401", func(t *testing.T) {
+		resp, err := client.Post(server.URL+"/api/workflow-fetch-all", "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("POST /api status = %d, want 401", resp.StatusCode)
+		}
+	})
+
+	t.Run("node endpoint returns 401", func(t *testing.T) {
+		resp, err := client.Post(server.URL+"/hook", "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("POST /hook status = %d, want 401", resp.StatusCode)
+		}
+	})
+}

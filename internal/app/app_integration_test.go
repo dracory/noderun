@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +23,7 @@ func integrationConfig(t *testing.T) config.ConfigInterface {
 	t.Helper()
 	dataDir := t.TempDir()
 	t.Setenv("NODERUN_DATA_DIR", dataDir)
+	t.Setenv("NODERUN_ADMIN_PASSWORD", "test-password")
 	t.Setenv("APP_ENV", "testing")
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", filepath.Join(dataDir, "noderun.db"))
@@ -43,6 +46,38 @@ func hookWorkflow() nodestore.WorkflowInterface {
 	wf.AddEdge(nodestore.NewEdge("edge-1", "trigger", "template"))
 	wf.AddEdge(nodestore.NewEdge("edge-2", "template", "response"))
 	return wf
+}
+
+func authenticatedClient(t *testing.T, base *httptest.Server) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := base.Client()
+	client.Jar = jar
+	resp, err := client.Get(base.URL + "/login")
+	if err != nil {
+		t.Fatalf("GET /login failed: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindSubmatch(body)
+	if len(match) != 2 {
+		t.Fatalf("login form missing csrf token: %s", body)
+	}
+	resp, err = client.PostForm(base.URL+"/login", map[string][]string{
+		"csrf_token": {string(match[1])},
+		"password":   {"test-password"},
+	})
+	if err != nil {
+		t.Fatalf("POST /login failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	return client
 }
 
 func postHook(t *testing.T, client *http.Client, url string) string {
@@ -83,7 +118,15 @@ func TestMainListenerFlowSurvivesApplicationRestart(t *testing.T) {
 	}
 
 	firstServer := httptest.NewServer(routes.Router(first))
-	if got := postHook(t, firstServer.Client(), firstServer.URL); got != "restart-ok" {
+	unauthenticated, err := firstServer.Client().Post(firstServer.URL+"/hook", "application/json", strings.NewReader(`{"name":"noderun"}`))
+	if err != nil {
+		t.Fatalf("unauthenticated POST /hook failed: %v", err)
+	}
+	_ = unauthenticated.Body.Close()
+	if unauthenticated.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated POST /hook status = %d, want 401", unauthenticated.StatusCode)
+	}
+	if got := postHook(t, authenticatedClient(t, firstServer), firstServer.URL); got != "restart-ok" {
 		t.Fatalf("first response = %q", got)
 	}
 	firstServer.Close()
@@ -106,7 +149,7 @@ func TestMainListenerFlowSurvivesApplicationRestart(t *testing.T) {
 	var lastErr error
 	for time.Now().Before(deadline) {
 		func() {
-			resp, err := secondServer.Client().Post(secondServer.URL+"/hook", "application/json", strings.NewReader(`{"name":"noderun"}`))
+			resp, err := authenticatedClient(t, secondServer).Post(secondServer.URL+"/hook", "application/json", strings.NewReader(`{"name":"noderun"}`))
 			if err != nil {
 				lastErr = err
 				return

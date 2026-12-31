@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"log/slog"
 
+	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
 
 	neatdatabase "github.com/dracory/neat/database"
@@ -34,4 +35,5 @@ type AppInterface interface {
 	GetNodeStore() nodestore.StoreInterface
 	GetWorkflowEngine() *noderunner.WorkflowEngine
 	GetNodeAdmin() nodeadmin.Interface
+	GetAuthManager() *auth.Manager
 }
