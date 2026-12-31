@@ -195,6 +195,9 @@ func (m *Manager) loadOrCreateSetupToken() error {
 	if err == nil {
 		token := strings.TrimSpace(string(raw))
 		if len(token) == 64 {
+			if err := os.Chmod(path, 0o600); err != nil {
+				return fmt.Errorf("auth: secure setup token permissions: %w", err)
+			}
 			m.setupToken = token
 			return nil
 		}
@@ -760,8 +763,8 @@ func (m *Manager) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func wantsHTML(r *http.Request) bool {
-	accept := r.Header.Get("Accept")
-	return r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") && !strings.Contains(accept, "application/json")
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	return r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") && strings.Contains(accept, "text/html")
 }
 
 // Unauthorized writes nodeadmin's denial response: browser page loads are
