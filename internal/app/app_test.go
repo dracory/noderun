@@ -200,3 +200,29 @@ func TestTablePrefixNamesEntityTables(t *testing.T) {
 		t.Fatal("unprefixed entity table exists despite DB_PREFIX")
 	}
 }
+
+func TestInstanceRunnerIDIsStableAndPortSpecific(t *testing.T) {
+	cfg := config.New()
+	cfg.SetAppHost("127.0.0.1")
+	cfg.SetAppPort("8080")
+	first := instanceRunnerID(cfg)
+	if first != instanceRunnerID(cfg) {
+		t.Fatal("runner ID is not stable for the same listener")
+	}
+	cfg.SetAppPort("8081")
+	if first == instanceRunnerID(cfg) {
+		t.Fatal("runner ID does not change for a different listener port")
+	}
+}
+
+func TestShutdownWorkflowsWithoutLocalRunsSucceeds(t *testing.T) {
+	cfg := newTestConfig(t)
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+	if err := a.ShutdownWorkflows(t.Context()); err != nil {
+		t.Fatalf("ShutdownWorkflows without local runs returned error: %v", err)
+	}
+}
