@@ -12,6 +12,7 @@ require (
 	github.com/dracory/rtr v1.9.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.12.3
+	github.com/tursodatabase/libsql-client-go v0.0.0-20260528064733-9d5d30a29a60
 	modernc.org/sqlite v1.64.0
 )
 
@@ -25,6 +26,7 @@ require (
 	cloud.google.com/go/longrunning v1.6.0 // indirect
 	cloud.google.com/go/vertexai v0.19.0 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
+	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/cbroglie/mustache v1.4.2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect

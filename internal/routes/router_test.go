@@ -54,7 +54,7 @@ func TestRouterHasRoutes(t *testing.T) {
 
 func TestRootEndpointServesAdmin(t *testing.T) {
 	a := newTestApp(t)
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 	r := Router(a)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -103,5 +103,24 @@ func TestRouterImplementsInterface(t *testing.T) {
 	a := newTestApp(t)
 	r := Router(a)
 
-	var _ rtr.RouterInterface = r
+	var _ = rtr.RouterInterface(r)
+}
+
+func TestHeadMethodReachesCatchallUnchanged(t *testing.T) {
+	a := newTestApp(t)
+	defer func() { _ = a.Close() }()
+	r := rtr.NewRouter()
+	r.AddBeforeMiddlewares(globalMiddlewares(a))
+	r.AddRoute(rtr.NewRoute().SetPath("/*").SetHandler(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("X-Test-Method", req.Method)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodHead, "/node-endpoint", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("X-Test-Method"); got != http.MethodHead {
+		t.Fatalf("handler method = %q, want HEAD", got)
+	}
 }

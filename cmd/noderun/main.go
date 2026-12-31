@@ -69,14 +69,20 @@ func run() error {
 
 	a.GetLogger().Info("shutdown signal received")
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		shutdownCancel()
-		return fmt.Errorf("stop HTTP server: %w", err)
-	}
+	shutdownErr := server.Shutdown(shutdownCtx)
 	shutdownCancel()
-
-	if err := a.ShutdownWorkflows(context.Background()); err != nil {
-		return fmt.Errorf("stop workflows: %w", err)
+	if shutdownErr != nil {
+		if err := server.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("close active HTTP connections: %w", err))
+		}
 	}
-	return nil
+
+	workflowErr := a.ShutdownWorkflows(context.Background())
+	if workflowErr != nil {
+		workflowErr = fmt.Errorf("stop workflows: %w", workflowErr)
+	}
+	if shutdownErr != nil {
+		shutdownErr = fmt.Errorf("stop HTTP server: %w", shutdownErr)
+	}
+	return errors.Join(shutdownErr, workflowErr)
 }
