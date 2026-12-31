@@ -215,3 +215,22 @@ func TestTursoRequiresDatabaseOrDsn(t *testing.T) {
 		t.Fatalf("NewFromEnv error = %v, want DB_DATABASE validation", err)
 	}
 }
+
+func TestNewFromEnvDsnDoesNotRequireComponentFields(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, "postgres")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "")
+	t.Setenv(KEY_DEFAULT_DB_DSN, "postgres://user:pass@db.example:5432/noderun?sslmode=require")
+	if _, err := NewFromEnv(); err != nil {
+		t.Fatalf("NewFromEnv() with complete DSN failed: %v", err)
+	}
+}
+
+func TestNewFromEnvSQLiteDsnDoesNotRequireDatabase(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "")
+	t.Setenv(KEY_DEFAULT_DB_DSN, "file::memory:?cache=shared")
+	if _, err := NewFromEnv(); err != nil {
+		t.Fatalf("NewFromEnv() with sqlite DSN failed: %v", err)
+	}
+}
