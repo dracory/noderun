@@ -42,12 +42,17 @@ jobs:
           python3 - <<'PY'
           import os, re, sys
           tag = os.environ["RELEASE_TAG"]
-          m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", tag)
+          identifier = r"(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)"
+          pattern = rf"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-({identifier}(?:\.{identifier})*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?"
+          m = re.fullmatch(pattern, tag)
           if not m:
-              sys.exit(f"release tag {tag!r} is not semantic versioning")
-          version = tuple(map(int, m.groups()))
-          if version < (0, 31, 0):
+              sys.exit(f"release tag {tag!r} is not strict semantic versioning")
+          version = tuple(map(int, m.group(1, 2, 3)))
+          prerelease = m.group(4)
+          if version < (0, 31, 0) or (version == (0, 31, 0) and prerelease):
               sys.exit(f"release tag {tag!r} is below v0.31.0")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"RELEASE_PRERELEASE={'true' if prerelease else 'false'}\n")
           PY
       - name: build
         env:
@@ -67,6 +72,25 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - name: validate release tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          tag = os.environ["RELEASE_TAG"]
+          identifier = r"(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)"
+          pattern = rf"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-({identifier}(?:\.{identifier})*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?"
+          m = re.fullmatch(pattern, tag)
+          if not m:
+              sys.exit(f"release tag {tag!r} is not strict semantic versioning")
+          version = tuple(map(int, m.group(1, 2, 3)))
+          prerelease = m.group(4)
+          if version < (0, 31, 0) or (version == (0, 31, 0) and prerelease):
+              sys.exit(f"release tag {tag!r} is below v0.31.0")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"RELEASE_PRERELEASE={'true' if prerelease else 'false'}\n")
+          PY
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -79,4 +103,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "${{ github.ref_name }}" artifacts/* --generate-notes
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=()
+          if [[ "$RELEASE_PRERELEASE" == "true" ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" artifacts/* --generate-notes "${prerelease[@]}"

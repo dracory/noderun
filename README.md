@@ -32,8 +32,9 @@ go build -o noderun ./cmd/noderun
 
 ```bash
 docker build -t noderun .
+read -r -s -p 'New NodeRun admin password: ' ADMIN_PASSWORD; echo
 docker run --rm -p 127.0.0.1:8080:8080 \
-  -e NODERUN_ADMIN_PASSWORD='change-me-now' \
+  -e NODERUN_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
   -v noderun-data:/home/nonroot/noderun \
   noderun
 ```
@@ -72,7 +73,7 @@ noderun --data-dir /var/lib/noderun
 printf 'new-secret-password\n' | noderun reset-password --data-dir /var/lib/noderun
 ```
 
-`reset-password` is an offline recovery command: stop NodeRun first, run it, then start NodeRun again. It prompts securely when run interactively. When stdin is not a terminal it reads the new password from the first stdin line, which is useful for automation. Do not pass passwords as command-line arguments.
+`reset-password` is an offline recovery command: stop NodeRun first, run it, then start NodeRun again. It refuses to write the file when `NODERUN_ADMIN_PASSWORD_HASH` is set because that environment value would continue to override the recovered password; remove or update the environment value instead. It prompts securely when run interactively. When stdin is not a terminal it reads the new password from the first stdin line, which is useful for automation. Do not pass passwords as command-line arguments.
 
 ## Configuration
 
@@ -96,6 +97,7 @@ Configuration precedence is:
 | `NODERUN_CREDENTIALS_KEY` | generated locally | 32-byte credential key as hex, base64, or raw bytes |
 | `NODERUN_ADMIN_PASSWORD` | unset | Initial password only when no password file exists |
 | `NODERUN_ADMIN_PASSWORD_HASH` | unset | Bcrypt password hash override |
+| `NODERUN_TRUST_PROXY` | `false` | Trust sanitized `X-Forwarded-For`/`X-Forwarded-Proto` from a reverse proxy |
 | `NODERUN_TLS_CERT_FILE` | unset | TLS certificate chain file; requires key file |
 | `NODERUN_TLS_KEY_FILE` | unset | TLS private key file; requires certificate file |
 | `DB_DRIVER` | `sqlite` | `sqlite`, `turso`, `postgres`, or `mysql` (`mariadb` aliases to `mysql`) |
@@ -110,7 +112,7 @@ Configuration precedence is:
 | `DB_MAX_OPEN_CONNS` | `25` (`1` for SQLite) | Maximum open connections |
 | `DB_MAX_IDLE_CONNS` | `5` (`1` for SQLite) | Maximum idle connections |
 
-For safety, NodeRun refuses to listen on a non-loopback address until an admin password is configured. Supply `NODERUN_ADMIN_PASSWORD` for the first unattended start, supply `NODERUN_ADMIN_PASSWORD_HASH`, or run `noderun reset-password` first. For direct remote access, configure both TLS files or terminate TLS in a trusted reverse proxy; plaintext HTTP is suitable for loopback and trusted container/service-network hops.
+For safety, NodeRun refuses to listen on a non-loopback address until an admin password is configured. Supply `NODERUN_ADMIN_PASSWORD` for the first unattended start, supply `NODERUN_ADMIN_PASSWORD_HASH`, or run `noderun reset-password` first. For direct remote access, configure both TLS files or terminate TLS in a trusted reverse proxy; plaintext HTTP is suitable for loopback and trusted container/service-network hops. Set `APP_URL` to the external HTTPS URL so cookies are marked `Secure`. When using a reverse proxy, set `NODERUN_TRUST_PROXY=true` only if that proxy strips or overwrites `X-Forwarded-For` and `X-Forwarded-Proto`; otherwise clients can spoof login rate-limit identity.
 
 ## Databases
 

@@ -62,3 +62,30 @@ func TestUnknownCommandIsUsageError(t *testing.T) {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
+
+func TestResetPasswordRejectsEnvironmentHashOverride(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("old-password"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NODERUN_ADMIN_PASSWORD_HASH", string(hash))
+	input, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = writer.WriteString("new-test-password\n")
+	_ = writer.Close()
+	defer func() { _ = input.Close() }()
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"reset-password", "--data-dir", dir}, input, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("reset-password succeeded despite environment hash override")
+	}
+	if !strings.Contains(stderr.String(), "NODERUN_ADMIN_PASSWORD_HASH") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "admin-password")); !os.IsNotExist(err) {
+		t.Fatalf("password file should not be written, stat error %v", err)
+	}
+}

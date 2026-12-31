@@ -100,7 +100,12 @@ func runResetPassword(args []string, stdin *os.File, stdout, stderr io.Writer) i
 		_, _ = fmt.Fprintln(stderr, "noderun reset-password:", err)
 		return 1
 	}
-	if err := auth.ResetPasswordInDataDir(resolveDataDir(*dataDirFlag), password); err != nil {
+	dataDir := resolveDataDir(*dataDirFlag)
+	if strings.TrimSpace(os.Getenv(config.KEY_ADMIN_PASSWORD_HASH)) != "" {
+		_, _ = fmt.Fprintln(stderr, "noderun reset-password: NODERUN_ADMIN_PASSWORD_HASH overrides the password file; remove or update that environment value instead")
+		return 1
+	}
+	if err := auth.ResetPasswordInDataDir(dataDir, password); err != nil {
 		_, _ = fmt.Fprintln(stderr, "noderun reset-password:", err)
 		return 1
 	}
