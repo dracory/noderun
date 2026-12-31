@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dracory/env"
+	neatdb "github.com/dracory/neat/database/db"
 )
 
 func clearConfigEnv(t *testing.T) {
@@ -305,6 +306,29 @@ func TestConnectionNeatConfigMySQLIPv6AndTimezone(t *testing.T) {
 	}
 	if neatConfig.Loc != "America/New_York" {
 		t.Fatalf("Loc = %q, want configured timezone", neatConfig.Loc)
+	}
+}
+
+func TestConnectionNeatConfigMySQLRequireBuildsEncryptedDSN(t *testing.T) {
+	conn := &databaseConnectionSettings{
+		driver:   driverMySQL,
+		host:     "db.example.com",
+		port:     "3306",
+		database: "noderun",
+		username: "noderun",
+		password: "secret",
+		sslMode:  "require",
+		charset:  "utf8mb4",
+		timezone: "UTC",
+	}
+
+	neatConfig := connectionNeatConfig(conn)
+	dsn, err := neatdb.NewConfigBuilder(neatConfig).BuildDSN()
+	if err != nil {
+		t.Fatalf("BuildDSN() error = %v", err)
+	}
+	if !strings.Contains(dsn, "tls=skip-verify") {
+		t.Fatalf("MySQL DSN %q does not require TLS", dsn)
 	}
 }
 

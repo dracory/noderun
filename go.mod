@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/dracory/entitystore v1.28.2
 	github.com/dracory/env v1.2.0
-	github.com/dracory/neat v0.68.0
+	github.com/dracory/neat v0.69.0
 	github.com/dracory/nodeadmin v0.30.0
 	github.com/dracory/noderunner v0.30.0
 	github.com/dracory/nodestore v0.30.0
