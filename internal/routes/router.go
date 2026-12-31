@@ -35,8 +35,8 @@ func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 
 	if app.GetConfig() != nil && !app.GetConfig().IsEnvTesting() {
 		middlewares = append(middlewares,
-			rtrMiddleware.LoggerMiddleware(),
-			rtrMiddleware.RecoveryMiddleware(),
+			skipWebsocket("Logger", rtrMiddleware.LoggerMiddleware()),
+			skipWebsocket("Recovery", rtrMiddleware.RecoveryMiddleware()),
 		)
 	}
 

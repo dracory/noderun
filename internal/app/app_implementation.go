@@ -67,10 +67,15 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 		return nil, fmt.Errorf("credential cipher: %w", err)
 	}
 
+	tablePrefix := ""
+	if conn := cfg.GetDatabaseConnectionByName(cfg.GetDatabaseDefaultConnection()); conn != nil {
+		tablePrefix = conn.GetPrefix()
+	}
+
 	entityStore, err := entitystore.NewStore(entitystore.NewStoreOptions{
 		DB:                 db,
-		EntityTableName:    "entity",
-		AttributeTableName: "attribute",
+		EntityTableName:    tablePrefix + "entity",
+		AttributeTableName: tablePrefix + "attribute",
 		AutomigrateEnabled: true,
 		DebugEnabled:       cfg.GetAppDebug(),
 	})
