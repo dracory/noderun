@@ -9,7 +9,7 @@ import (
 
 func TestUnauthenticatedAdminAPIAndNodeEndpointsAreRejected(t *testing.T) {
 	a := newTestApp(t)
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 	server := httptest.NewServer(Router(a))
 	defer server.Close()
 	client := server.Client()
@@ -20,7 +20,7 @@ func TestUnauthenticatedAdminAPIAndNodeEndpointsAreRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusSeeOther {
 			t.Fatalf("GET / status = %d, want redirect", resp.StatusCode)
 		}
@@ -34,7 +34,7 @@ func TestUnauthenticatedAdminAPIAndNodeEndpointsAreRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("POST /api status = %d, want 401", resp.StatusCode)
 		}
@@ -45,7 +45,7 @@ func TestUnauthenticatedAdminAPIAndNodeEndpointsAreRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("POST /hook status = %d, want 401", resp.StatusCode)
 		}

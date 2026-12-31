@@ -96,7 +96,7 @@ func authenticatedServer(t *testing.T, handler http.Handler) (*httptest.Server, 
 
 func TestRootEndpointServesAdmin(t *testing.T) {
 	a := newTestApp(t)
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 	server, client := authenticatedServer(t, Router(a))
 	defer server.Close()
 
@@ -104,7 +104,7 @@ func TestRootEndpointServesAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET / failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -149,5 +149,5 @@ func TestRouterImplementsInterface(t *testing.T) {
 	a := newTestApp(t)
 	r := Router(a)
 
-	var _ rtr.RouterInterface = r
+	var _ = rtr.RouterInterface(r)
 }

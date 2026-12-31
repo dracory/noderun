@@ -86,7 +86,7 @@ func postHook(t *testing.T, client *http.Client, url string) string {
 	if err != nil {
 		t.Fatalf("POST /hook failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read response: %v", err)
@@ -141,7 +141,7 @@ func TestMainListenerFlowSurvivesApplicationRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second app.New failed: %v", err)
 	}
-	defer second.Close()
+	defer func() { _ = second.Close() }()
 	secondServer := httptest.NewServer(routes.Router(second))
 	defer secondServer.Close()
 
@@ -154,7 +154,7 @@ func TestMainListenerFlowSurvivesApplicationRestart(t *testing.T) {
 				lastErr = err
 				return
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			body, _ := io.ReadAll(resp.Body)
 			if resp.StatusCode == http.StatusOK && string(body) == "restart-ok" {
 				lastErr = nil

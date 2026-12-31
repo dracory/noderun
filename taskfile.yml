@@ -12,12 +12,22 @@ tasks:
   build:
     desc: Build the binary
     cmds:
-      - go build -o bin/{{.APP_NAME}} ./cmd/noderun
+      - CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/{{.APP_NAME}} ./cmd/noderun
 
   test:
     desc: Run tests
     cmds:
       - go test ./...
+
+  race:
+    desc: Run tests with the race detector
+    cmds:
+      - go test -race ./...
+
+  vet:
+    desc: Run go vet
+    cmds:
+      - go vet ./...
 
   cover:
     desc: Run tests with coverage
@@ -33,7 +43,4 @@ tasks:
   clean:
     desc: Clean build artifacts
     cmds:
-      - cmd: del /q bin\*.exe 2>nul
-        ignore_error: true
-      - cmd: del /q *.db *.db-shm *.db-wal 2>nul
-        ignore_error: true
+      - rm -rf bin dist coverage.out *.db *.db-shm *.db-wal

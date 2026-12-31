@@ -1,31 +1,155 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	dracoryenv "github.com/dracory/env"
 	"github.com/dracory/noderun/internal/app"
+	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
 	"github.com/dracory/noderun/internal/routes"
+	"golang.org/x/term"
 )
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "noderun:", err)
-		os.Exit(1)
-	}
+	os.Exit(runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run() error {
-	cfg, err := config.NewFromEnv()
+func runCLI(args []string, stdin *os.File, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "version":
+			_, _ = fmt.Fprintf(stdout, "noderun version %s\n", config.Version)
+			return 0
+		case "reset-password":
+			return runResetPassword(args[1:], stdin, stdout, stderr)
+		case "help", "--help", "-h":
+			printUsage(stdout)
+			return 0
+		}
+	}
+
+	fs := flag.NewFlagSet("noderun", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	host := fs.String("host", "", "listen host")
+	port := fs.String("port", "", "listen port")
+	dataDir := fs.String("data-dir", "", "data directory")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintf(stderr, "unknown command %q\n", fs.Arg(0))
+		printUsage(stderr)
+		return 2
+	}
+	if err := runServer(config.Overrides{Host: *host, Port: *port, DataDir: *dataDir}); err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun:", err)
+		return 1
+	}
+	return 0
+}
+
+func printUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  noderun [--host HOST] [--port PORT] [--data-dir DIR]
+  noderun version
+  noderun reset-password [--data-dir DIR]
+
+With no configuration, noderun serves the admin on 127.0.0.1:8080 using SQLite
+in the operating system's per-user data directory.
+`)
+}
+
+func resolveDataDir(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	dracoryenv.Load(".env")
+	if value := strings.TrimSpace(os.Getenv("NODERUN_DATA_DIR")); value != "" {
+		return value
+	}
+	return config.DefaultDataDir()
+}
+
+func runResetPassword(args []string, stdin *os.File, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("reset-password", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dataDirFlag := fs.String("data-dir", "", "data directory")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintf(stderr, "reset-password does not accept positional arguments\n")
+		return 2
+	}
+	password, err := readNewPassword(stdin, stderr)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun reset-password:", err)
+		return 1
+	}
+	if err := auth.ResetPasswordInDataDir(resolveDataDir(*dataDirFlag), password); err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun reset-password:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintln(stdout, "admin password updated")
+	return 0
+}
+
+func readLine(input *bufio.Reader) (string, error) {
+	line, err := input.ReadString('\n')
+	line = strings.TrimRight(line, "\r\n")
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return line, nil
+}
+
+func readNewPassword(stdin *os.File, stderr io.Writer) (string, error) {
+	if term.IsTerminal(int(stdin.Fd())) {
+		_, _ = fmt.Fprint(stderr, "New admin password: ")
+		first, err := term.ReadPassword(int(stdin.Fd()))
+		_, _ = fmt.Fprintln(stderr)
+		if err != nil {
+			return "", err
+		}
+		_, _ = fmt.Fprint(stderr, "Confirm admin password: ")
+		second, err := term.ReadPassword(int(stdin.Fd()))
+		_, _ = fmt.Fprintln(stderr)
+		if err != nil {
+			return "", err
+		}
+		if string(first) != string(second) {
+			return "", errors.New("passwords do not match")
+		}
+		return string(first), nil
+	}
+
+	reader := bufio.NewReader(stdin)
+	password, err := readLine(reader)
+	if err != nil {
+		return "", err
+	}
+	if password == "" {
+		return "", errors.New("password is empty; pipe the new password on stdin or run interactively")
+	}
+	return password, nil
+}
+
+func runServer(overrides config.Overrides) error {
+	cfg, err := config.NewFromEnv(overrides)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}

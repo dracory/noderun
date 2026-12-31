@@ -42,7 +42,7 @@ func TestNew_SetsDefaultLogger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.New returned error: %v", err)
 	}
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 
 	if a.GetLogger() == nil {
 		t.Fatal("expected app logger to be non-nil right after app.New")
@@ -56,7 +56,7 @@ func TestNew_SetsConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.New returned error: %v", err)
 	}
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 
 	if a.GetConfig() == nil {
 		t.Fatal("expected config to be non-nil")
@@ -73,7 +73,7 @@ func TestNew_SetsDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.New returned error: %v", err)
 	}
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 
 	if a.GetDatabase() == nil {
 		t.Fatal("expected database to be non-nil")
@@ -87,7 +87,7 @@ func TestNew_SetsNeatDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.New returned error: %v", err)
 	}
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 
 	if a.GetNeatDatabase() == nil {
 		t.Fatal("expected neat database to be non-nil")
