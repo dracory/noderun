@@ -3,15 +3,15 @@ testdata_dir = "testdata"
 tmp_dir = "tmp"
 
 [build]
-  bin = "./tmp/main.exe"
-  cmd = "go build -o ./tmp/main.exe ./cmd/server"
+  bin = "./tmp/noderun"
+  cmd = "go build -o ./tmp/noderun ./cmd/noderun"
   delay = 1000
   exclude_dir = ["assets", "tmp", "vendor", "testdata", "bin"]
   exclude_file = []
   exclude_regex = ["_test.go"]
   exclude_unchanged = false
   follow_symlink = false
-  full_bin = "./tmp/main.exe"
+  full_bin = "./tmp/noderun"
   include_dir = ["cmd", "internal"]
   include_ext = ["go", "tpl", "tmpl", "html", "env"]
   kill_delay = "0s"

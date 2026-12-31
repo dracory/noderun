@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/dracory/noderun/internal/auth"
 )
 
 func TestUnauthenticatedAdminAPIAndNodeEndpointsAreRejected(t *testing.T) {
@@ -24,8 +26,8 @@ func TestUnauthenticatedAdminAPIAndNodeEndpointsAreRejected(t *testing.T) {
 		if resp.StatusCode != http.StatusSeeOther {
 			t.Fatalf("GET / status = %d, want redirect", resp.StatusCode)
 		}
-		if location := resp.Header.Get("Location"); !strings.HasPrefix(location, "/login") {
-			t.Fatalf("GET / redirected to %q, want /login", location)
+		if location := resp.Header.Get("Location"); !strings.HasPrefix(location, auth.LoginPath) {
+			t.Fatalf("GET / redirected to %q, want auth login path", location)
 		}
 	})
 

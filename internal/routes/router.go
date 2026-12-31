@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/dracory/noderun/internal/app"
+	"github.com/dracory/noderun/internal/auth"
 
 	"github.com/dracory/rtr"
 	rtrMiddleware "github.com/dracory/rtr/middlewares"
@@ -31,7 +32,6 @@ func skipWebsocket(name string, middleware rtr.MiddlewareInterface) rtr.Middlewa
 func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 	middlewares := []rtr.MiddlewareInterface{
 		skipWebsocket("Compress", rtrMiddleware.CompressMiddleware(5, "text/html", "text/css", "text/javascript", "application/javascript", "application/json")),
-		rtrMiddleware.GetHead(),
 	}
 
 	if app.GetConfig() != nil && !app.GetConfig().IsEnvTesting() {
@@ -48,11 +48,11 @@ func routes(app app.AppInterface) []rtr.RouteInterface {
 	admin := app.GetNodeAdmin()
 	authManager := app.GetAuthManager()
 	return []rtr.RouteInterface{
-		rtr.Get("/login", authManager.LoginHandler),
-		rtr.Post("/login", authManager.LoginHandler),
-		rtr.Get("/setup", authManager.SetupHandler),
-		rtr.Post("/setup", authManager.SetupHandler),
-		rtr.NewRoute().SetPath("/logout").SetHandler(authManager.LogoutHandler),
+		rtr.Get(auth.LoginPath, authManager.LoginHandler),
+		rtr.Post(auth.LoginPath, authManager.LoginHandler),
+		rtr.Get(auth.SetupPath, authManager.SetupHandler),
+		rtr.Post(auth.SetupPath, authManager.SetupHandler),
+		rtr.NewRoute().SetPath(auth.LogoutPath).SetHandler(authManager.LogoutHandler),
 		rtr.NewRoute().SetPath("/*").SetHandler(admin.ServeHTTP),
 	}
 }

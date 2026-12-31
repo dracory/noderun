@@ -52,7 +52,7 @@ With no configuration, NodeRun:
 - stores SQLite data in the operating system's per-user data directory
 - generates an owner-only credential encryption key on first run
 
-Open <http://127.0.0.1:8080>. On first run you are redirected to create the single admin password. The password is stored only as a bcrypt hash with owner-only file permissions. Sessions use an HttpOnly cookie; login forms use CSRF tokens and failed logins are rate-limited.
+Open <http://127.0.0.1:8080>. On first run you are redirected to create the single admin password. The setup form requires the one-time setup token from the owner-only `setup-token` file in the data directory; startup logs the file path but never the token. The token file is deleted after setup. The password is stored only as a bcrypt hash with owner-only file permissions. Sessions use an HttpOnly cookie; login forms use CSRF tokens and failed logins are rate-limited.
 
 The editor loads Vue, Bootstrap, and the flow editor from public CDNs. The browser therefore needs internet access even though NodeRun itself is self-contained.
 
@@ -98,7 +98,7 @@ Configuration precedence is:
 | `NODERUN_ADMIN_PASSWORD_HASH` | unset | Bcrypt password hash override |
 | `NODERUN_TLS_CERT_FILE` | unset | TLS certificate chain file; requires key file |
 | `NODERUN_TLS_KEY_FILE` | unset | TLS private key file; requires certificate file |
-| `DB_DRIVER` | `sqlite` | `sqlite`, `postgres`, or `mysql` |
+| `DB_DRIVER` | `sqlite` | `sqlite`, `turso`, `postgres`, or `mysql` (`mariadb` aliases to `mysql`) |
 | `DB_DATABASE` | `$DATA_DIR/noderun.db` | SQLite path or server database name |
 | `DB_HOST` | unset | PostgreSQL/MySQL host |
 | `DB_PORT` | driver default | PostgreSQL/MySQL port |

@@ -158,3 +158,225 @@ func TestIsLoopbackHost(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupRequiresOwnerOnlyTokenAndRemovesIt(t *testing.T) {
+	dir := t.TempDir()
+	m, err := NewManager(Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenPath := filepath.Join(dir, setupTokenFile)
+	raw, err := os.ReadFile(tokenPath)
+	if err != nil {
+		t.Fatalf("setup token was not created: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(tokenPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("setup token permissions = %o, want 600", info.Mode().Perm())
+		}
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(m.SetupHandler))
+	defer server.Close()
+	jar, _ := cookiejar.New(nil)
+	client := server.Client()
+	client.Jar = jar
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindSubmatch(body)
+	if len(match) != 2 {
+		t.Fatalf("setup form missing csrf token: %s", body)
+	}
+	csrf := string(match[1])
+
+	resp, err = client.PostForm(server.URL, url.Values{
+		"csrf_token": {csrf},
+		"password":   {"first-password"},
+		"confirm":    {"first-password"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("setup without token status = %d, want 403", resp.StatusCode)
+	}
+
+	resp, err = client.PostForm(server.URL, url.Values{
+		"csrf_token":  {csrf},
+		"password":    {"first-password"},
+		"confirm":     {"first-password"},
+		"setup_token": {strings.TrimSpace(string(raw))},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("setup with token status = %d, want 303", resp.StatusCode)
+	}
+	if !m.PasswordConfigured() {
+		t.Fatal("password is not configured after setup")
+	}
+	if _, err := os.Stat(tokenPath); !os.IsNotExist(err) {
+		t.Fatalf("setup token still exists after setup: %v", err)
+	}
+}
+
+func TestLoginFormDoesNotRejectShortConfiguredPasswordsInBrowser(t *testing.T) {
+	m := newTestManager(t)
+	server := httptest.NewServer(http.HandlerFunc(m.LoginHandler))
+	defer server.Close()
+	resp, err := server.Client().Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), `name="password" type="password" autocomplete="current-password" required minlength`) {
+		t.Fatal("login form applies the creation-only minimum password length")
+	}
+}
+
+func TestSafeNextRejectsBackslashAndExternalRedirects(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{`\\evil.example`, `/\\evil.example`, `//evil.example`, "/%5cevil.example", "/%5Cevil.example", "https://evil.example"} {
+		if got := safeNext(value); got != "/" {
+			t.Errorf("safeNext(%q) = %q, want /", value, got)
+		}
+	}
+	if got := safeNext("/editor?x=1"); got != "/editor?x=1" {
+		t.Errorf("safeNext rejected local path: %q", got)
+	}
+}
+
+func TestLogoutRequiresPostAndCSRF(t *testing.T) {
+	m := newTestManager(t)
+	recorder := httptest.NewRecorder()
+	bootRequest := httptest.NewRequest(http.MethodGet, "/", nil)
+	id, s, err := m.createSession(recorder, bootRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.authenticated = true
+
+	newRequest := func(method string, values url.Values) *http.Request {
+		var body *strings.Reader
+		if values != nil {
+			body = strings.NewReader(values.Encode())
+		} else {
+			body = strings.NewReader("")
+		}
+		req := httptest.NewRequest(method, LogoutPath, body)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: id})
+		return req
+	}
+
+	rec := httptest.NewRecorder()
+	m.LogoutHandler(rec, newRequest(http.MethodGet, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET logout status = %d, want confirmation form", rec.Code)
+	}
+	if _, ok := m.getSession(id); !ok {
+		t.Fatal("GET logout revoked the session")
+	}
+
+	rec = httptest.NewRecorder()
+	m.LogoutHandler(rec, newRequest(http.MethodPost, url.Values{}))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("POST logout without CSRF status = %d, want 403", rec.Code)
+	}
+	if _, ok := m.getSession(id); !ok {
+		t.Fatal("POST logout without CSRF revoked the session")
+	}
+
+	rec = httptest.NewRecorder()
+	m.LogoutHandler(rec, newRequest(http.MethodPost, url.Values{"csrf_token": {s.csrf}}))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("POST logout with CSRF status = %d, want 303", rec.Code)
+	}
+	if _, ok := m.getSession(id); ok {
+		t.Fatal("POST logout with CSRF did not revoke the session")
+	}
+}
+
+func TestUnauthorizedBeforeSetupReturns401ForAPI(t *testing.T) {
+	m, err := NewManager(Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/workflow-fetch-all", nil)
+	rec := httptest.NewRecorder()
+	m.Unauthorized(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("API status before setup = %d, want 401", rec.Code)
+	}
+}
+
+func TestSessionStoreIsBounded(t *testing.T) {
+	m := newTestManager(t)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	for i := 0; i < maxSessions+10; i++ {
+		if _, _, err := m.createSession(httptest.NewRecorder(), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.mu.RLock()
+	count := len(m.sessions)
+	m.mu.RUnlock()
+	if count > maxSessions {
+		t.Fatalf("session count = %d, want at most %d", count, maxSessions)
+	}
+}
+
+func TestConcurrentLoginFailuresAreThrottled(t *testing.T) {
+	m := newTestManager(t)
+	server := httptest.NewServer(http.HandlerFunc(m.LoginHandler))
+	defer server.Close()
+	jar, _ := cookiejar.New(nil)
+	client := server.Client()
+	client.Jar = jar
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+	csrf := csrfFromLogin(t, client, server.URL)
+
+	statuses := make(chan int, maxLoginFailures+1)
+	for i := 0; i < maxLoginFailures+1; i++ {
+		go func() {
+			resp, err := server.Client().PostForm(server.URL, url.Values{
+				"csrf_token": {csrf},
+				"password":   {"wrong-password"},
+			})
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			_ = resp.Body.Close()
+			statuses <- resp.StatusCode
+		}()
+	}
+	tooMany := 0
+	for i := 0; i < maxLoginFailures+1; i++ {
+		if <-statuses == http.StatusTooManyRequests {
+			tooMany++
+		}
+	}
+	if tooMany == 0 {
+		t.Fatal("concurrent wrong-password attempts were not throttled")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dracory/noderun/internal/app"
+	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
 
 	"github.com/dracory/rtr"
@@ -66,7 +67,7 @@ func authenticatedServer(t *testing.T, handler http.Handler) (*httptest.Server, 
 	client := server.Client()
 	client.Jar = jar
 
-	resp, err := client.Get(server.URL + "/login")
+	resp, err := client.Get(server.URL + auth.LoginPath)
 	if err != nil {
 		t.Fatalf("GET /login failed: %v", err)
 	}
@@ -79,7 +80,7 @@ func authenticatedServer(t *testing.T, handler http.Handler) (*httptest.Server, 
 	if len(match) != 2 {
 		t.Fatalf("login form missing csrf token: %s", body)
 	}
-	resp, err = client.PostForm(server.URL+"/login", map[string][]string{
+	resp, err = client.PostForm(server.URL+auth.LoginPath, map[string][]string{
 		"csrf_token": {string(match[1])},
 		"password":   {"test-password"},
 		"next":       {"/"},
@@ -150,4 +151,23 @@ func TestRouterImplementsInterface(t *testing.T) {
 	r := Router(a)
 
 	var _ = rtr.RouterInterface(r)
+}
+
+func TestHeadMethodReachesCatchallUnchanged(t *testing.T) {
+	a := newTestApp(t)
+	defer func() { _ = a.Close() }()
+	r := rtr.NewRouter()
+	r.AddBeforeMiddlewares(globalMiddlewares(a))
+	r.AddRoute(rtr.NewRoute().SetPath("/*").SetHandler(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("X-Test-Method", req.Method)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodHead, "/node-endpoint", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("X-Test-Method"); got != http.MethodHead {
+		t.Fatalf("handler method = %q, want HEAD", got)
+	}
 }
