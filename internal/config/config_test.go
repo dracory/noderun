@@ -168,3 +168,15 @@ func TestNewFromEnvPostgresMissingConnectionDetails(t *testing.T) {
 		t.Errorf("expected at least 2 validation errors for postgres, got %d", len(verr.Errors()))
 	}
 }
+
+func TestNewFromEnvPreservesInitialPasswordWhitespace(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_ADMIN_PASSWORD, " secret passphrase ")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv() failed: %v", err)
+	}
+	if cfg.GetAdminPassword() != " secret passphrase " {
+		t.Fatalf("admin password = %q, want exact whitespace preserved", cfg.GetAdminPassword())
+	}
+}

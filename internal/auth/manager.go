@@ -3,6 +3,7 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -27,6 +28,17 @@ const (
 	loginWindow      = time.Minute
 	loginLockout     = time.Minute
 	minPasswordLen   = 8
+	maxSessions      = 1024
+	setupTokenFile   = "setup-token"
+)
+
+const (
+	// LoginPath is the namespaced browser login route. Auth routes live under
+	// nodeadmin's reserved API prefix so workflow endpoints at /login, /setup,
+	// or /logout remain deployable.
+	LoginPath  = "/api/auth/login"
+	SetupPath  = "/api/auth/setup"
+	LogoutPath = "/api/auth/logout"
 )
 
 // Options configures a Manager.
@@ -56,6 +68,10 @@ type Manager struct {
 	passwordHash string
 	sessions     map[string]*session
 	attempts     map[string]*loginAttempts
+	setupToken   string
+
+	loginMu sync.Mutex
+	setupMu sync.Mutex
 }
 
 // NewManager loads the admin credential from the environment override or the
@@ -98,11 +114,62 @@ func NewManager(opts Options) (*Manager, error) {
 			return nil, fmt.Errorf("auth: read admin password: %w", err)
 		}
 	}
+	if m.passwordHash == "" {
+		if err := m.loadOrCreateSetupToken(); err != nil {
+			return nil, err
+		}
+	} else {
+		_ = os.Remove(m.setupTokenPath())
+	}
 	return m, nil
 }
 
 func (m *Manager) passwordPath() string {
 	return filepath.Join(m.dataDir, passwordFile)
+}
+
+func (m *Manager) setupTokenPath() string {
+	return filepath.Join(m.dataDir, setupTokenFile)
+}
+
+// SetupTokenPath returns the owner-only file containing the first-run setup
+// token. The token itself is never logged.
+func (m *Manager) SetupTokenPath() string {
+	return m.setupTokenPath()
+}
+
+func (m *Manager) loadOrCreateSetupToken() error {
+	path := m.setupTokenPath()
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		token := strings.TrimSpace(string(raw))
+		if len(token) == 64 {
+			m.setupToken = token
+			return nil
+		}
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("auth: read setup token: %w", err)
+	}
+	token, err := randomToken()
+	if err != nil {
+		return fmt.Errorf("auth: generate setup token: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
+		return fmt.Errorf("auth: write setup token: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return fmt.Errorf("auth: secure setup token permissions: %w", err)
+	}
+	m.setupToken = token
+	return nil
+}
+
+func (m *Manager) validSetupToken(value string) bool {
+	m.mu.RLock()
+	token := m.setupToken
+	m.mu.RUnlock()
+	return token != "" && subtle.ConstantTimeCompare([]byte(value), []byte(token)) == 1
 }
 
 // PasswordConfigured reports whether a password hash exists.
@@ -136,9 +203,11 @@ func (m *Manager) ResetPassword(password string) error {
 	if err := os.Chmod(path, 0o600); err != nil {
 		return fmt.Errorf("secure admin password permissions: %w", err)
 	}
+	_ = os.Remove(m.setupTokenPath())
 
 	m.mu.Lock()
 	m.passwordHash = string(hash)
+	m.setupToken = ""
 	m.sessions = map[string]*session{}
 	m.mu.Unlock()
 	return nil
@@ -171,6 +240,29 @@ func (m *Manager) getSession(id string) (*session, bool) {
 	return &copy, true
 }
 
+func (m *Manager) pruneSessionsLocked(now time.Time) {
+	for id, s := range m.sessions {
+		if now.After(s.expiresAt) {
+			delete(m.sessions, id)
+		}
+	}
+	for len(m.sessions) >= maxSessions {
+		victim := ""
+		for id, s := range m.sessions {
+			if victim == "" || !s.authenticated {
+				victim = id
+			}
+			if !s.authenticated {
+				break
+			}
+		}
+		if victim == "" {
+			return
+		}
+		delete(m.sessions, victim)
+	}
+}
+
 func (m *Manager) createSession(w http.ResponseWriter, r *http.Request) (string, *session, error) {
 	id, err := randomToken()
 	if err != nil {
@@ -182,6 +274,7 @@ func (m *Manager) createSession(w http.ResponseWriter, r *http.Request) (string,
 	}
 	s := &session{csrf: csrf, expiresAt: time.Now().Add(sessionLifetime)}
 	m.mu.Lock()
+	m.pruneSessionsLocked(time.Now())
 	m.sessions[id] = s
 	m.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
@@ -290,20 +383,30 @@ func (m *Manager) clearLoginFailures(ip string) {
 
 func validCSRF(s *session, r *http.Request) bool {
 	token := r.FormValue("csrf_token")
-	return token != "" && s != nil && token == s.csrf
+	return token != "" && s != nil && subtle.ConstantTimeCompare([]byte(token), []byte(s.csrf)) == 1
 }
 
 func safeNext(value string) string {
-	if value == "" || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") {
+	if value == "" || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || strings.ContainsAny(value, "\\\r\n") || strings.Contains(strings.ToLower(value), "%5c") {
+		return "/"
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.IsAbs() || u.Host != "" {
 		return "/"
 	}
 	return value
 }
 
-func passwordForm(title, action, next, csrf, message string, confirm bool) string {
+func passwordForm(title, action, next, csrf, message string, confirm bool, setupToken bool) string {
 	confirmField := ""
+	passwordMinLength := ""
 	if confirm {
 		confirmField = `<label>Confirm password <input name="confirm" type="password" autocomplete="new-password" required minlength="8"></label>`
+		passwordMinLength = ` minlength="8"`
+	}
+	tokenField := ""
+	if setupToken {
+		tokenField = `<label>Setup token <input name="setup_token" type="password" autocomplete="off" required></label><p>The setup token is in the owner-only <code>setup-token</code> file in the data directory.</p>`
 	}
 	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + html.EscapeString(title) + `</title>
 <style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:4rem auto;padding:0 1rem}label{display:block;margin:1rem 0}input{width:100%;padding:.5rem}button{padding:.6rem 1rem}.error{color:#9f1d20;background:#fdecec;padding:.7rem;border-radius:.3rem}</style>
@@ -311,7 +414,7 @@ func passwordForm(title, action, next, csrf, message string, confirm bool) strin
 <form method="post" action="` + html.EscapeString(action) + `">
 <input type="hidden" name="csrf_token" value="` + html.EscapeString(csrf) + `">
 <input type="hidden" name="next" value="` + html.EscapeString(next) + `">
-<label>Password <input name="password" type="password" autocomplete="current-password" required minlength="8" autofocus></label>` + confirmField + `
+<label>Password <input name="password" type="password" autocomplete="current-password" required` + passwordMinLength + ` autofocus></label>` + confirmField + tokenField + `
 <button type="submit">` + html.EscapeString(title) + `</button></form></body></html>`
 }
 
@@ -328,10 +431,27 @@ func writeHTML(w http.ResponseWriter, status int, body string) {
 	_, _ = w.Write([]byte(body))
 }
 
+func (m *Manager) verifyLogin(ip, password string) (locked bool, ok bool) {
+	m.loginMu.Lock()
+	defer m.loginMu.Unlock()
+	if m.loginLocked(ip) {
+		return true, false
+	}
+	m.mu.RLock()
+	hash := m.passwordHash
+	m.mu.RUnlock()
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+		m.recordLoginFailure(ip)
+		return false, false
+	}
+	m.clearLoginFailures(ip)
+	return false, true
+}
+
 // LoginHandler renders and processes the admin login form.
 func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	if !m.PasswordConfigured() {
-		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		http.Redirect(w, r, SetupPath, http.StatusSeeOther)
 		return
 	}
 	if m.IsAuthenticated(r) {
@@ -345,7 +465,7 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	next := safeNext(r.URL.Query().Get("next"))
 	if r.Method == http.MethodGet {
-		writeHTML(w, http.StatusOK, passwordForm("Log in", "/login", next, s.csrf, "", false))
+		writeHTML(w, http.StatusOK, passwordForm("Log in", LoginPath, next, s.csrf, "", false, false))
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -358,23 +478,18 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	next = safeNext(r.FormValue("next"))
 	if !validCSRF(s, r) {
-		writeHTML(w, http.StatusForbidden, passwordForm("Log in", "/login", next, s.csrf, errorHTML("Invalid CSRF token"), false))
+		writeHTML(w, http.StatusForbidden, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid CSRF token"), false, false))
 		return
 	}
-	ip := clientIP(r)
-	if m.loginLocked(ip) {
-		writeHTML(w, http.StatusTooManyRequests, passwordForm("Log in", "/login", next, s.csrf, errorHTML("Too many failed attempts; try again later"), false))
+	locked, ok := m.verifyLogin(clientIP(r), r.FormValue("password"))
+	if locked {
+		writeHTML(w, http.StatusTooManyRequests, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Too many failed attempts; try again later"), false, false))
 		return
 	}
-	m.mu.RLock()
-	hash := m.passwordHash
-	m.mu.RUnlock()
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(r.FormValue("password"))) != nil {
-		m.recordLoginFailure(ip)
-		writeHTML(w, http.StatusUnauthorized, passwordForm("Log in", "/login", next, s.csrf, errorHTML("Invalid password"), false))
+	if !ok {
+		writeHTML(w, http.StatusUnauthorized, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid password"), false, false))
 		return
 	}
-	m.clearLoginFailures(ip)
 	if _, _, err := m.replaceSession(w, r, m.cookieSessionID(r), true); err != nil {
 		http.Error(w, "session error", http.StatusInternalServerError)
 		return
@@ -385,7 +500,7 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 // SetupHandler creates the first admin password. It closes once configured.
 func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
 	if m.PasswordConfigured() {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		http.Redirect(w, r, LoginPath, http.StatusSeeOther)
 		return
 	}
 	_, s, err := m.ensureSession(w, r)
@@ -394,7 +509,7 @@ func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeHTML(w, http.StatusOK, passwordForm("Create admin password", "/setup", "/", s.csrf, "", true))
+		writeHTML(w, http.StatusOK, passwordForm("Create admin password", SetupPath, "/", s.csrf, "", true, true))
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -406,16 +521,32 @@ func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validCSRF(s, r) {
-		writeHTML(w, http.StatusForbidden, passwordForm("Create admin password", "/setup", "/", s.csrf, errorHTML("Invalid CSRF token"), true))
+		writeHTML(w, http.StatusForbidden, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Invalid CSRF token"), true, true))
+		return
+	}
+	if !m.validSetupToken(r.FormValue("setup_token")) {
+		writeHTML(w, http.StatusForbidden, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Invalid setup token"), true, true))
 		return
 	}
 	password := r.FormValue("password")
 	if password != r.FormValue("confirm") {
-		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", "/setup", "/", s.csrf, errorHTML("Passwords do not match"), true))
+		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Passwords do not match"), true, true))
 		return
 	}
-	if err := m.ResetPassword(password); err != nil {
-		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", "/setup", "/", s.csrf, errorHTML(err.Error()), true))
+
+	m.setupMu.Lock()
+	alreadyConfigured := m.PasswordConfigured()
+	var resetErr error
+	if !alreadyConfigured {
+		resetErr = m.ResetPassword(password)
+	}
+	m.setupMu.Unlock()
+	if alreadyConfigured {
+		http.Redirect(w, r, LoginPath, http.StatusSeeOther)
+		return
+	}
+	if resetErr != nil {
+		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML(resetErr.Error()), true, true))
 		return
 	}
 	if _, _, err := m.replaceSession(w, r, m.cookieSessionID(r), true); err != nil {
@@ -425,28 +556,66 @@ func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// LogoutHandler ends the current session.
+func logoutForm(csrf string) string {
+	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Log out</title><style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:4rem auto;padding:0 1rem}button{padding:.6rem 1rem}</style></head><body><h1>Log out</h1><form method="post" action="` + LogoutPath + `"><input type="hidden" name="csrf_token" value="` + html.EscapeString(csrf) + `"><button type="submit">Log out</button></form></body></html>`
+}
+
+// LogoutHandler renders a CSRF-protected confirmation and ends the session on POST.
 func (m *Manager) LogoutHandler(w http.ResponseWriter, r *http.Request) {
-	if id := m.cookieSessionID(r); id != "" {
-		m.mu.Lock()
-		delete(m.sessions, id)
-		m.mu.Unlock()
+	if r.Method == http.MethodGet {
+		if !m.IsAuthenticated(r) {
+			http.Redirect(w, r, LoginPath, http.StatusSeeOther)
+			return
+		}
+		_, s, err := m.ensureSession(w, r)
+		if err != nil {
+			http.Error(w, "session error", http.StatusInternalServerError)
+			return
+		}
+		writeHTML(w, http.StatusOK, logoutForm(s.csrf))
+		return
 	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	id := m.cookieSessionID(r)
+	s, ok := m.getSession(id)
+	if id == "" || !ok || !validCSRF(s, r) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	m.mu.Lock()
+	delete(m.sessions, id)
+	m.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1})
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	http.Redirect(w, r, LoginPath, http.StatusSeeOther)
+}
+
+func wantsHTML(r *http.Request) bool {
+	accept := r.Header.Get("Accept")
+	return r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") && !strings.Contains(accept, "application/json")
 }
 
 // Unauthorized writes nodeadmin's denial response: browser page loads are
-// redirected to login, while API and non-browser writes receive a 401.
+// redirected to the appropriate auth page, while API and non-browser writes
+// receive a 401.
 func (m *Manager) Unauthorized(w http.ResponseWriter, r *http.Request) {
 	if !m.PasswordConfigured() {
-		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		if wantsHTML(r) {
+			http.Redirect(w, r, SetupPath, http.StatusSeeOther)
+			return
+		}
+		http.Error(w, "authentication required", http.StatusUnauthorized)
 		return
 	}
-	accept := r.Header.Get("Accept")
-	if r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") && !strings.Contains(accept, "application/json") {
+	if wantsHTML(r) {
 		next := url.QueryEscape(r.URL.RequestURI())
-		http.Redirect(w, r, "/login?next="+next, http.StatusSeeOther)
+		http.Redirect(w, r, LoginPath+"?next="+next, http.StatusSeeOther)
 		return
 	}
 	http.Error(w, "authentication required", http.StatusUnauthorized)

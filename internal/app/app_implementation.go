@@ -104,6 +104,9 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 		_ = neatDB.Close()
 		return nil, fmt.Errorf("refusing to listen on non-loopback host %q before an admin password is set; set NODERUN_ADMIN_PASSWORD, NODERUN_ADMIN_PASSWORD_HASH, or run noderun reset-password", cfg.GetAppHost())
 	}
+	if !authManager.PasswordConfigured() {
+		logger.Info("admin setup required", "setup_path", auth.SetupPath, "setup_token_file", authManager.SetupTokenPath())
+	}
 
 	engine := noderunner.NewWorkflowEngine()
 	engine.RunnerVersion = config.Version

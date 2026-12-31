@@ -46,5 +46,5 @@ func TestNewAllowsNonLoopbackWithPassword(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected non-loopback startup with password to succeed: %v", err)
 	}
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 }

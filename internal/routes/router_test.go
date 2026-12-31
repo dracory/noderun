@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dracory/noderun/internal/app"
+	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
 
 	"github.com/dracory/rtr"
@@ -66,7 +67,7 @@ func authenticatedServer(t *testing.T, handler http.Handler) (*httptest.Server, 
 	client := server.Client()
 	client.Jar = jar
 
-	resp, err := client.Get(server.URL + "/login")
+	resp, err := client.Get(server.URL + auth.LoginPath)
 	if err != nil {
 		t.Fatalf("GET /login failed: %v", err)
 	}
@@ -79,7 +80,7 @@ func authenticatedServer(t *testing.T, handler http.Handler) (*httptest.Server, 
 	if len(match) != 2 {
 		t.Fatalf("login form missing csrf token: %s", body)
 	}
-	resp, err = client.PostForm(server.URL+"/login", map[string][]string{
+	resp, err = client.PostForm(server.URL+auth.LoginPath, map[string][]string{
 		"csrf_token": {string(match[1])},
 		"password":   {"test-password"},
 		"next":       {"/"},
@@ -96,7 +97,7 @@ func authenticatedServer(t *testing.T, handler http.Handler) (*httptest.Server, 
 
 func TestRootEndpointServesAdmin(t *testing.T) {
 	a := newTestApp(t)
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 	server, client := authenticatedServer(t, Router(a))
 	defer server.Close()
 
@@ -104,7 +105,7 @@ func TestRootEndpointServesAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET / failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -149,5 +150,5 @@ func TestRouterImplementsInterface(t *testing.T) {
 	a := newTestApp(t)
 	r := Router(a)
 
-	var _ rtr.RouterInterface = r
+	var _ = rtr.RouterInterface(r)
 }
