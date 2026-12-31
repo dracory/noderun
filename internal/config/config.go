@@ -1,11 +1,25 @@
 package config
 
 import (
+	"os"
+	"strings"
+
 	"github.com/dracory/env"
 )
 
 // envValidator is a local alias for env.Validator for use in config loaders.
 type envValidator = env.Validator
+
+// secretString preserves whitespace in plain secret values while retaining
+// the environment package's encoded value forms.
+func secretString(key string) string {
+	raw := os.Getenv(key)
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "base64:") || strings.HasPrefix(trimmed, "obfuscated:") {
+		return env.GetString(key)
+	}
+	return raw
+}
 
 // ============================================================================
 // Main Config Interface

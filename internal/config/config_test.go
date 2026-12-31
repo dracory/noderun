@@ -395,3 +395,20 @@ func TestConnectionNeatConfigMySQLIPv6AndTimezone(t *testing.T) {
 		t.Fatalf("Loc = %q, want configured timezone", neatConfig.Loc)
 	}
 }
+
+func TestDatabasePasswordPreservesWhitespace(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, "postgres")
+	t.Setenv(KEY_DEFAULT_DB_HOST, "localhost")
+	t.Setenv(KEY_DEFAULT_DB_PORT, "5432")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_USERNAME, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_PASSWORD, "secret ")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetDatabaseConnectionByName("default").GetPassword(); got != "secret " {
+		t.Fatalf("password = %q, want trailing whitespace preserved", got)
+	}
+}
