@@ -3,6 +3,7 @@ package routes
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/dracory/noderun/internal/app"
@@ -28,8 +29,48 @@ func skipWebsocket(name string, middleware rtr.MiddlewareInterface) rtr.Middlewa
 	})
 }
 
+func gzipOnlyEncoding() rtr.MiddlewareInterface {
+	return rtr.NewMiddleware().SetName("GzipOnly").SetHandler(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			header := r.Header.Get("Accept-Encoding")
+			if header != "" {
+				gzipSeen := false
+				gzipAccepted := false
+				wildcardAccepted := false
+				for _, part := range strings.Split(header, ",") {
+					segments := strings.Split(strings.ToLower(part), ";")
+					token := strings.TrimSpace(segments[0])
+					accepted := true
+					for _, param := range segments[1:] {
+						name, value, ok := strings.Cut(strings.TrimSpace(param), "=")
+						if !ok || name != "q" {
+							continue
+						}
+						q, err := strconv.ParseFloat(value, 64)
+						accepted = err == nil && q > 0
+					}
+					switch token {
+					case "gzip":
+						gzipSeen = true
+						gzipAccepted = accepted
+					case "*":
+						wildcardAccepted = accepted
+					}
+				}
+				if gzipAccepted || (!gzipSeen && wildcardAccepted) {
+					r.Header.Set("Accept-Encoding", "gzip")
+				} else {
+					r.Header.Del("Accept-Encoding")
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+}
+
 func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 	middlewares := []rtr.MiddlewareInterface{
+		gzipOnlyEncoding(),
 		skipWebsocket("Compress", rtrMiddleware.CompressMiddleware(5, "text/html", "text/css", "text/javascript", "application/javascript", "application/json")),
 	}
 
