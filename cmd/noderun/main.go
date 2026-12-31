@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	dracoryenv "github.com/dracory/env"
 	"github.com/dracory/noderun/internal/app"

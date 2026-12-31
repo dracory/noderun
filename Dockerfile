@@ -8,7 +8,8 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/noderun ./cmd/noderun \
     && mkdir -p /out/data
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM alpine:3.21
+RUN addgroup -g 65532 -S nonroot && adduser -u 65532 -S -G nonroot nonroot
 COPY --from=build /out/noderun /usr/local/bin/noderun
 COPY --from=build --chown=65532:65532 /out/data /home/nonroot/noderun
 USER nonroot:nonroot
