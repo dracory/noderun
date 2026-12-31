@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
+	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
 	"github.com/dracory/noderun/internal/secrets"
 
@@ -26,9 +28,10 @@ type appImplementation struct {
 	neatDB *neatdatabase.Database
 	db     *sql.DB
 
-	nodeStore nodestore.StoreInterface
-	engine    *noderunner.WorkflowEngine
-	admin     nodeadmin.Interface
+	nodeStore   nodestore.StoreInterface
+	engine      *noderunner.WorkflowEngine
+	admin       nodeadmin.Interface
+	authManager *auth.Manager
 
 	logger           *slog.Logger
 	workflowsStopped bool
@@ -96,6 +99,26 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 		return nil, fmt.Errorf("node store: %w", err)
 	}
 
+	authManager, err := auth.NewManager(auth.Options{
+		DataDir:         cfg.GetDataDir(),
+		PasswordHash:    cfg.GetAdminPasswordHash(),
+		InitialPassword: cfg.GetAdminPassword(),
+		SecureCookies:   strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.GetAppUrl())), "https://"),
+		TrustProxy:      cfg.GetTrustProxy(),
+		CookieName:      auth.SessionCookieName(cfg.GetAppUrl()),
+	})
+	if err != nil {
+		_ = neatDB.Close()
+		return nil, err
+	}
+	if !authManager.PasswordConfigured() && !auth.IsLoopbackHost(cfg.GetAppHost()) {
+		_ = neatDB.Close()
+		return nil, fmt.Errorf("refusing to listen on non-loopback host %q before an admin password is set; set NODERUN_ADMIN_PASSWORD, NODERUN_ADMIN_PASSWORD_HASH, or run noderun reset-password", cfg.GetAppHost())
+	}
+	if !authManager.PasswordConfigured() {
+		logger.Info("admin setup required", "setup_path", auth.SetupPath, "setup_token_file", authManager.SetupTokenPath())
+	}
+
 	engine := noderunner.NewWorkflowEngine()
 	engine.RunnerID = instanceRunnerID(cfg)
 	engine.RunnerVersion = config.Version
@@ -105,6 +128,9 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 		AdminHomeURL:     "/",
 		NodeAdminURL:     "/",
 		EndpointBasePath: "/",
+		IsAccessAllowed:  authManager.IsAuthenticated,
+		OnUnauthorized:   authManager.Unauthorized,
+		GetAuthUserID:    authManager.AuthUserID,
 	})
 	if err != nil {
 		_ = neatDB.Close()
@@ -112,13 +138,14 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	}
 
 	a := &appImplementation{
-		cfg:       cfg,
-		neatDB:    neatDB,
-		db:        db,
-		nodeStore: nodeStore,
-		engine:    engine,
-		admin:     admin,
-		logger:    logger,
+		cfg:         cfg,
+		neatDB:      neatDB,
+		db:          db,
+		nodeStore:   nodeStore,
+		engine:      engine,
+		admin:       admin,
+		authManager: authManager,
+		logger:      logger,
 	}
 	return a, nil
 }
@@ -207,6 +234,9 @@ func (r *appImplementation) GetWorkflowEngine() *noderunner.WorkflowEngine { ret
 
 // GetNodeAdmin returns the mounted admin handler.
 func (r *appImplementation) GetNodeAdmin() nodeadmin.Interface { return r.admin }
+
+// GetAuthManager returns the single-admin auth manager.
+func (r *appImplementation) GetAuthManager() *auth.Manager { return r.authManager }
 
 // GetLogger returns the application logger.
 func (r *appImplementation) GetLogger() *slog.Logger { return r.logger }

@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dracory/noderun/internal/app"
+	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
 	"github.com/dracory/noderun/internal/routes"
 	"github.com/dracory/nodestore"
@@ -21,6 +24,7 @@ func integrationConfig(t *testing.T) config.ConfigInterface {
 	t.Helper()
 	dataDir := t.TempDir()
 	t.Setenv("NODERUN_DATA_DIR", dataDir)
+	t.Setenv("NODERUN_ADMIN_PASSWORD", "test-password")
 	t.Setenv("APP_ENV", "testing")
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", filepath.Join(dataDir, "noderun.db"))
@@ -34,7 +38,7 @@ func integrationConfig(t *testing.T) config.ConfigInterface {
 func hookWorkflow() nodestore.WorkflowInterface {
 	wf := nodestore.NewWorkflow("restart hook")
 	wf.AddNode(nodestore.NewNode("trigger", "httpTrigger").SetData(map[string]any{
-		"method": "POST", "path": "/hook", "listener": "main",
+		"method": "POST", "path": "/setup", "listener": "main",
 	}))
 	wf.AddNode(nodestore.NewNode("template", "template").SetData(map[string]any{
 		"syntax": "plain", "template": "restart-ok", "field": "payload", "fieldType": "msg", "output": "str",
@@ -45,11 +49,43 @@ func hookWorkflow() nodestore.WorkflowInterface {
 	return wf
 }
 
+func authenticatedClient(t *testing.T, base *httptest.Server) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := base.Client()
+	client.Jar = jar
+	resp, err := client.Get(base.URL + auth.LoginPath)
+	if err != nil {
+		t.Fatalf("GET /login failed: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindSubmatch(body)
+	if len(match) != 2 {
+		t.Fatalf("login form missing csrf token: %s", body)
+	}
+	resp, err = client.PostForm(base.URL+auth.LoginPath, map[string][]string{
+		"csrf_token": {string(match[1])},
+		"password":   {"test-password"},
+	})
+	if err != nil {
+		t.Fatalf("POST /login failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	return client
+}
+
 func postHook(t *testing.T, client *http.Client, url string) string {
 	t.Helper()
-	resp, err := client.Post(url+"/hook", "application/json", strings.NewReader(`{"name":"noderun"}`))
+	resp, err := client.Post(url+"/setup", "application/json", strings.NewReader(`{"name":"noderun"}`))
 	if err != nil {
-		t.Fatalf("POST /hook failed: %v", err)
+		t.Fatalf("POST /setup failed: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
@@ -57,7 +93,7 @@ func postHook(t *testing.T, client *http.Client, url string) string {
 		t.Fatalf("read response: %v", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /hook status = %d, body %s", resp.StatusCode, body)
+		t.Fatalf("POST /setup status = %d, body %s", resp.StatusCode, body)
 	}
 	return string(body)
 }
@@ -83,7 +119,15 @@ func TestMainListenerFlowSurvivesApplicationRestart(t *testing.T) {
 	}
 
 	firstServer := httptest.NewServer(routes.Router(first))
-	if got := postHook(t, firstServer.Client(), firstServer.URL); got != "restart-ok" {
+	unauthenticated, err := firstServer.Client().Post(firstServer.URL+"/setup", "application/json", strings.NewReader(`{"name":"noderun"}`))
+	if err != nil {
+		t.Fatalf("unauthenticated POST /setup failed: %v", err)
+	}
+	_ = unauthenticated.Body.Close()
+	if unauthenticated.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated POST /setup status = %d, want 401", unauthenticated.StatusCode)
+	}
+	if got := postHook(t, authenticatedClient(t, firstServer), firstServer.URL); got != "restart-ok" {
 		t.Fatalf("first response = %q", got)
 	}
 	firstServer.Close()
@@ -106,7 +150,7 @@ func TestMainListenerFlowSurvivesApplicationRestart(t *testing.T) {
 	var lastErr error
 	for time.Now().Before(deadline) {
 		func() {
-			resp, err := secondServer.Client().Post(secondServer.URL+"/hook", "application/json", strings.NewReader(`{"name":"noderun"}`))
+			resp, err := authenticatedClient(t, secondServer).Post(secondServer.URL+"/setup", "application/json", strings.NewReader(`{"name":"noderun"}`))
 			if err != nil {
 				lastErr = err
 				return

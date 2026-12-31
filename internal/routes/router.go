@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dracory/noderun/internal/app"
+	"github.com/dracory/noderun/internal/auth"
 
 	"github.com/dracory/rtr"
 	rtrMiddleware "github.com/dracory/rtr/middlewares"
@@ -88,6 +89,7 @@ func gzipCompression() rtr.MiddlewareInterface {
 func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 	middlewares := []rtr.MiddlewareInterface{
 		gzipCompression(),
+		websocketSessionTracking(app.GetAuthManager()),
 	}
 
 	if app.GetConfig() != nil && !app.GetConfig().IsEnvTesting() {
@@ -102,7 +104,13 @@ func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 
 func routes(app app.AppInterface) []rtr.RouteInterface {
 	admin := app.GetNodeAdmin()
+	authManager := app.GetAuthManager()
 	return []rtr.RouteInterface{
+		rtr.Get(auth.LoginPath, authManager.LoginHandler),
+		rtr.Post(auth.LoginPath, authManager.LoginHandler),
+		rtr.Get(auth.SetupPath, authManager.SetupHandler),
+		rtr.Post(auth.SetupPath, authManager.SetupHandler),
+		rtr.NewRoute().SetPath(auth.LogoutPath).SetHandler(authManager.LogoutHandler),
 		rtr.NewRoute().SetPath("/*").SetHandler(admin.ServeHTTP),
 	}
 }

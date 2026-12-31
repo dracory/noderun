@@ -1,12 +1,16 @@
 package routes
 
 import (
+	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/dracory/noderun/internal/app"
+	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
 
 	"github.com/dracory/rtr"
@@ -21,6 +25,7 @@ func newTestApp(t *testing.T) app.AppInterface {
 	t.Setenv("APP_NAME", "NodeRunTest")
 	t.Setenv("APP_URL", "http://localhost:8080")
 	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("NODERUN_ADMIN_PASSWORD", "test-password")
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", ":memory:")
 
@@ -52,22 +57,64 @@ func TestRouterHasRoutes(t *testing.T) {
 	}
 }
 
+func authenticatedServer(t *testing.T, handler http.Handler) (*httptest.Server, *http.Client) {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := server.Client()
+	client.Jar = jar
+
+	resp, err := client.Get(server.URL + auth.LoginPath)
+	if err != nil {
+		t.Fatalf("GET /login failed: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read login form: %v", err)
+	}
+	match := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindSubmatch(body)
+	if len(match) != 2 {
+		t.Fatalf("login form missing csrf token: %s", body)
+	}
+	resp, err = client.PostForm(server.URL+auth.LoginPath, map[string][]string{
+		"csrf_token": {string(match[1])},
+		"password":   {"test-password"},
+		"next":       {"/"},
+	})
+	if err != nil {
+		t.Fatalf("POST /login failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login did not reach admin, status %d", resp.StatusCode)
+	}
+	return server, client
+}
+
 func TestRootEndpointServesAdmin(t *testing.T) {
 	a := newTestApp(t)
 	defer func() { _ = a.Close() }()
-	r := Router(a)
+	server, client := authenticatedServer(t, Router(a))
+	defer server.Close()
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	rec := httptest.NewRecorder()
-
-	r.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Errorf("expected status 200, got %d", rec.Code)
+	resp, err := client.Get(server.URL + "/")
+	if err != nil {
+		t.Fatalf("GET / failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	body := rec.Body.String()
-	if !strings.Contains(body, "Dashboard") {
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200, got %d", resp.StatusCode)
+	}
+	if !strings.Contains(string(body), "Dashboard") {
 		t.Errorf("expected body to contain admin dashboard, got %q", body)
 	}
 }

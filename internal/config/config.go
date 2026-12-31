@@ -65,6 +65,7 @@ type AppConfigInterface interface {
 	GetCredentialsKey() string
 	GetAdminPassword() string
 	GetAdminPasswordHash() string
+	GetTrustProxy() bool
 
 	IsEnvDevelopment() bool
 	IsEnvLocal() bool
@@ -115,6 +116,7 @@ type configImplementation struct {
 	credentialsKey  string
 	adminPassword   string
 	adminPasswdHash string
+	trustProxy      bool
 
 	databaseConnections map[string]DatabaseConnectionConfigInterface
 }
@@ -171,6 +173,7 @@ func (c *configImplementation) setAppConfig(s appSettings) {
 	c.credentialsKey = s.credentialsKey
 	c.adminPassword = s.adminPassword
 	c.adminPasswdHash = s.adminPasswdHash
+	c.trustProxy = s.trustProxy
 }
 
 // SetAppName sets the application name.
@@ -223,6 +226,9 @@ func (c *configImplementation) GetAdminPassword() string { return c.adminPasswor
 
 // GetAdminPasswordHash returns the admin password hash override.
 func (c *configImplementation) GetAdminPasswordHash() string { return c.adminPasswdHash }
+
+// GetTrustProxy reports whether sanitized proxy forwarding headers are trusted.
+func (c *configImplementation) GetTrustProxy() bool { return c.trustProxy }
 
 // IsEnvDevelopment reports whether the environment is development.
 func (c *configImplementation) IsEnvDevelopment() bool {
