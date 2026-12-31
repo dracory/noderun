@@ -20,6 +20,7 @@ func newTestApp(t *testing.T) app.AppInterface {
 	t.Setenv("APP_ENV", "testing")
 	t.Setenv("APP_NAME", "NodeRunTest")
 	t.Setenv("APP_URL", "http://localhost:8080")
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", ":memory:")
 
@@ -51,8 +52,9 @@ func TestRouterHasRoutes(t *testing.T) {
 	}
 }
 
-func TestRootEndpoint(t *testing.T) {
+func TestRootEndpointServesAdmin(t *testing.T) {
 	a := newTestApp(t)
+	defer a.Close()
 	r := Router(a)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -65,11 +67,8 @@ func TestRootEndpoint(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-	if !strings.Contains(body, "noderun") {
-		t.Errorf("expected body to contain 'noderun', got %q", body)
-	}
-	if !strings.Contains(body, "running") {
-		t.Errorf("expected body to contain 'running', got %q", body)
+	if !strings.Contains(body, "Dashboard") {
+		t.Errorf("expected body to contain admin dashboard, got %q", body)
 	}
 }
 

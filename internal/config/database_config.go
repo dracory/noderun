@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -11,18 +12,18 @@ import (
 
 // databaseConfig reads database configuration from environment variables
 // and returns a map of connection configurations keyed by connection name.
-func databaseConfig(env *envValidator) map[string]DatabaseConnectionConfigInterface {
-	conn := defaultConnectionFromEnv(env)
+func databaseConfig(env *envValidator, dataDir string) map[string]DatabaseConnectionConfigInterface {
+	conn := defaultConnectionFromEnv(env, dataDir)
 	return map[string]DatabaseConnectionConfigInterface{conn.name: conn}
 }
 
 // defaultConnectionFromEnv reads the default database connection from environment variables.
-func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
+func defaultConnectionFromEnv(env *envValidator, dataDir string) *databaseConnectionSettings {
 	// Database Driver
 	//
 	// The database driver to use for the application.
 	// Supported values: sqlite, turso, postgres, mysql
-	driver := env.GetStringOrError(KEY_DEFAULT_DB_DRIVER, "select the database driver (e.g., sqlite, postgres)")
+	driver := env.GetStringOrDefault(KEY_DEFAULT_DB_DRIVER, driverSQLite)
 	name := defaultConnectionName
 
 	// Database Host
@@ -42,7 +43,7 @@ func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
 	//
 	// The name of the database to connect to.
 	// For sqlite, this is the file path (e.g., ./database.db or :memory:)
-	dbName := env.GetStringOrError(KEY_DEFAULT_DB_DATABASE, "set the database name")
+	dbName := env.GetStringOrDefault(KEY_DEFAULT_DB_DATABASE, filepath.Join(dataDir, "noderun.db"))
 
 	// Database Username
 	//
@@ -123,9 +124,8 @@ func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
 
 	if !isSQLiteLike(driver) {
 		env.RequireWhen(true, KEY_DEFAULT_DB_HOST, "required when `DB_DRIVER` is not sqlite", host)
-		env.RequireWhen(true, KEY_DEFAULT_DB_PORT, "required when `DB_DRIVER` is not sqlite", port)
+		env.RequireWhen(true, KEY_DEFAULT_DB_DATABASE, "required when `DB_DRIVER` is not sqlite", dbName)
 		env.RequireWhen(true, KEY_DEFAULT_DB_USERNAME, "required when `DB_DRIVER` is not sqlite", user)
-		env.RequireWhen(true, KEY_DEFAULT_DB_PASSWORD, "required when `DB_DRIVER` is not sqlite", pass)
 	}
 
 	return &databaseConnectionSettings{

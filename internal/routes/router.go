@@ -1,8 +1,9 @@
+// Package routes assembles the HTTP router.
 package routes
 
 import (
 	"net/http"
-	"time"
+	"strings"
 
 	"github.com/dracory/noderun/internal/app"
 
@@ -10,13 +11,27 @@ import (
 	rtrMiddleware "github.com/dracory/rtr/middlewares"
 )
 
+func isWebsocketRequest(r *http.Request) bool {
+	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
+func skipWebsocket(name string, middleware rtr.MiddlewareInterface) rtr.MiddlewareInterface {
+	return rtr.NewMiddleware().SetName(name).SetHandler(func(next http.Handler) http.Handler {
+		wrapped := middleware.Execute(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isWebsocketRequest(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			wrapped.ServeHTTP(w, r)
+		})
+	})
+}
+
 func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 	middlewares := []rtr.MiddlewareInterface{
-		rtrMiddleware.CompressMiddleware(5, "text/html", "text/css"),
+		skipWebsocket("Compress", rtrMiddleware.CompressMiddleware(5, "text/html", "text/css", "text/javascript", "application/javascript", "application/json")),
 		rtrMiddleware.GetHead(),
-		rtrMiddleware.CleanPathMiddleware(),
-		rtrMiddleware.RedirectSlashesMiddleware(),
-		rtrMiddleware.TimeoutMiddleware(30 * time.Second),
 	}
 
 	if app.GetConfig() != nil && !app.GetConfig().IsEnvTesting() {
@@ -30,15 +45,16 @@ func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 }
 
 func routes(app app.AppInterface) []rtr.RouteInterface {
+	admin := app.GetNodeAdmin()
 	return []rtr.RouteInterface{
-		rtr.Get("/", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"name":"noderun","status":"running"}`))
-		}),
+		rtr.NewRoute().SetPath("/*").SetHandler(admin.ServeHTTP),
 	}
 }
 
+// Router returns the root HTTP router. NodeRun deliberately does not use
+// pico's 30-second timeout middleware: listener:"main" node endpoints and
+// websocket connections are mounted dynamically under this same catch-all,
+// so a fixed deadline would cancel legitimate long-running node traffic.
 func Router(app app.AppInterface) rtr.RouterInterface {
 	r := rtr.NewRouter()
 

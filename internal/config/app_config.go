@@ -1,58 +1,96 @@
 package config
 
+import (
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+)
+
 // appConfig reads application configuration from environment variables.
 func appConfig(env *envValidator) appSettings {
-	// Application Name
-	//
-	// This value is the name of your application, used in notifications
-	// and other places where the application name is displayed.
-	name := env.GetStringOrDefault(KEY_APP_NAME, "NodeRun")
-
-	// Application URL
-	//
-	// The base URL of your application, used for generating links.
-	// Example: https://example.com
-	url := env.GetStringOrDefault(KEY_APP_URL, "http://localhost:8080")
-
-	// Application Host
-	//
-	// The host address the server will listen on.
-	// Example: 0.0.0.0 (all interfaces) or 127.0.0.1 (localhost only)
-	host := env.GetStringOrError(KEY_APP_HOST, "set the application host address")
-
-	// Application Port
-	//
-	// The port the server will listen on.
-	// Example: 8080
-	port := env.GetStringOrError(KEY_APP_PORT, "set the application port")
-
-	// Application Environment
-	//
-	// Determines the environment your application is running in.
-	// Supported values: local, development, staging, testing, production
-	appEnv := env.GetStringOrError(KEY_APP_ENVIRONMENT, "set the application environment")
-
-	// Application Debug Mode
-	//
-	// When enabled, detailed error messages are shown. Disable in production.
-	debug := env.GetBool(KEY_APP_DEBUG)
+	dataDir := env.GetStringOrDefault(KEY_DATA_DIR, DefaultDataDir())
+	host := env.GetStringOrDefault(KEY_APP_HOST, "127.0.0.1")
+	port := env.GetStringOrDefault(KEY_APP_PORT, "8080")
+	url := env.GetStringOrDefault(KEY_APP_URL, defaultAppURL(host, port))
 
 	return appSettings{
-		name:  name,
-		url:   url,
-		host:  host,
-		port:  port,
-		env:   appEnv,
-		debug: debug,
+		name:            env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
+		url:             url,
+		host:            host,
+		port:            port,
+		env:             env.GetStringOrDefault(KEY_APP_ENVIRONMENT, APP_ENVIRONMENT_LOCAL),
+		debug:           env.GetBool(KEY_APP_DEBUG),
+		dataDir:         dataDir,
+		credentialsKey:  env.GetString(KEY_CREDENTIALS_KEY),
+		adminPassword:   env.GetString(KEY_ADMIN_PASSWORD),
+		adminPasswdHash: env.GetString(KEY_ADMIN_PASSWORD_HASH),
 	}
 }
 
 // appSettings holds the application-level configuration values.
 type appSettings struct {
-	name  string
-	url   string
-	host  string
-	port  string
-	env   string
-	debug bool
+	name            string
+	url             string
+	host            string
+	port            string
+	env             string
+	debug           bool
+	dataDir         string
+	credentialsKey  string
+	adminPassword   string
+	adminPasswdHash string
+}
+
+// DefaultDataDir returns the per-user data directory used when neither the
+// --data-dir flag nor NODERUN_DATA_DIR is set.
+func DefaultDataDir() string {
+	if runtime.GOOS == "windows" {
+		if dir := os.Getenv("LocalAppData"); dir != "" {
+			return filepath.Join(dir, "NodeRun")
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, "Library", "Application Support", "NodeRun")
+		}
+	}
+	if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
+		return filepath.Join(dir, "noderun")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".local", "share", "noderun")
+	}
+	return filepath.Join(".", "noderun-data")
+}
+
+func defaultAppURL(host, port string) string {
+	displayHost := host
+	if displayHost == "" || displayHost == "0.0.0.0" || displayHost == "::" {
+		displayHost = "127.0.0.1"
+	}
+	if ip := net.ParseIP(displayHost); ip != nil && ip.To4() == nil {
+		displayHost = "[" + displayHost + "]"
+	}
+	return "http://" + displayHost + ":" + port
+}
+
+func validateAppSettings(env *envValidator, cfg ConfigInterface) {
+	if cfg.GetAppHost() == "" {
+		env.Add(fmt.Errorf("%s must not be empty", KEY_APP_HOST))
+	}
+	port, err := strconv.Atoi(cfg.GetAppPort())
+	if err != nil || port < 0 || port > 65535 {
+		env.Add(fmt.Errorf("%s must be a TCP port between 0 and 65535", KEY_APP_PORT))
+	}
+	switch cfg.GetAppEnv() {
+	case APP_ENVIRONMENT_LOCAL, APP_ENVIRONMENT_DEVELOPMENT, APP_ENVIRONMENT_STAGING, APP_ENVIRONMENT_PRODUCTION, APP_ENVIRONMENT_TESTING:
+	default:
+		env.Add(fmt.Errorf("%s must be one of local, development, staging, production, testing", KEY_APP_ENVIRONMENT))
+	}
+	if cfg.GetDataDir() == "" {
+		env.Add(fmt.Errorf("%s must not be empty", KEY_DATA_DIR))
+	}
 }

@@ -7,20 +7,19 @@ import (
 // envValidator is a local alias for env.Validator for use in config loaders.
 type envValidator = env.Validator
 
-// ============================================================================
-// Main Config Interface
-// ============================================================================
+// Overrides contains CLI flag values. Non-empty values win over environment
+// variables, which in turn win over .env values and defaults.
+type Overrides struct {
+	Host    string
+	Port    string
+	DataDir string
+}
 
 // ConfigInterface defines the contract for application configuration.
-// It composes all domain-specific configuration interfaces.
 type ConfigInterface interface {
 	AppConfigInterface
 	DatabaseConfigInterface
 }
-
-// ============================================================================
-// App Config Interface
-// ============================================================================
 
 // AppConfigInterface defines application-level configuration methods.
 type AppConfigInterface interface {
@@ -42,7 +41,13 @@ type AppConfigInterface interface {
 	SetAppDebug(bool)
 	GetAppDebug() bool
 
-	// Environment helpers
+	SetDataDir(string)
+	GetDataDir() string
+
+	GetCredentialsKey() string
+	GetAdminPassword() string
+	GetAdminPasswordHash() string
+
 	IsEnvDevelopment() bool
 	IsEnvLocal() bool
 	IsEnvProduction() bool
@@ -50,13 +55,7 @@ type AppConfigInterface interface {
 	IsEnvTesting() bool
 }
 
-// ============================================================================
-// Database Connection Config Interface
-// ============================================================================
-
 // DatabaseConnectionConfigInterface defines a single database connection.
-// It provides a Laravel-like connection configuration while keeping
-// compatibility with the existing single-database getters.
 type DatabaseConnectionConfigInterface interface {
 	GetName() string
 	GetDriver() string
@@ -76,12 +75,7 @@ type DatabaseConnectionConfigInterface interface {
 	GetConnMaxIdleTimeSeconds() int
 }
 
-// ============================================================================
-// Database Config Interface
-// ============================================================================
-
 // DatabaseConfigInterface defines database configuration methods.
-// It supports multi-connection configuration via DatabaseConnectionConfigInterface.
 type DatabaseConfigInterface interface {
 	SetDatabaseDefaultConnection(string)
 	GetDatabaseDefaultConnection() string
@@ -92,7 +86,6 @@ type DatabaseConfigInterface interface {
 
 // configImplementation holds all configuration values.
 type configImplementation struct {
-	// App configuration
 	appName  string
 	appEnv   string
 	appHost  string
@@ -100,7 +93,11 @@ type configImplementation struct {
 	appUrl   string
 	appDebug bool
 
-	// Database configuration
+	dataDir         string
+	credentialsKey  string
+	adminPassword   string
+	adminPasswdHash string
+
 	databaseConnections map[string]DatabaseConnectionConfigInterface
 }
 
@@ -109,16 +106,32 @@ func New() ConfigInterface {
 	return &configImplementation{}
 }
 
-// NewFromEnv constructs a configuration instance populated from environment variables.
-func NewFromEnv() (ConfigInterface, error) {
+// NewFromEnv constructs configuration using defaults, then .env, then the
+// process environment, then the supplied CLI overrides.
+func NewFromEnv(overrides ...Overrides) (ConfigInterface, error) {
 	env.Load(".env")
 
 	v := &envValidator{}
 	cfg := &configImplementation{}
 
 	cfg.setAppConfig(appConfig(v))
-	cfg.setDatabaseConfig(databaseConfig(v))
+	cfg.setDatabaseConfig(databaseConfig(v, cfg.GetDataDir()))
 
+	if len(overrides) > 0 {
+		override := overrides[0]
+		if override.Host != "" {
+			cfg.SetAppHost(override.Host)
+		}
+		if override.Port != "" {
+			cfg.SetAppPort(override.Port)
+		}
+		if override.DataDir != "" {
+			cfg.SetDataDir(override.DataDir)
+			cfg.setDatabaseConfig(databaseConfig(v, cfg.GetDataDir()))
+		}
+	}
+
+	validateAppSettings(v, cfg)
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
@@ -126,12 +139,8 @@ func NewFromEnv() (ConfigInterface, error) {
 	return cfg, nil
 }
 
-// Ensure configImplementation satisfies ConfigInterface
+// Ensure configImplementation satisfies ConfigInterface.
 var _ ConfigInterface = (*configImplementation)(nil)
-
-// ============================================================================
-// App Config Implementation
-// ============================================================================
 
 func (c *configImplementation) setAppConfig(s appSettings) {
 	c.appName = s.name
@@ -140,52 +149,84 @@ func (c *configImplementation) setAppConfig(s appSettings) {
 	c.appPort = s.port
 	c.appEnv = s.env
 	c.appDebug = s.debug
+	c.dataDir = s.dataDir
+	c.credentialsKey = s.credentialsKey
+	c.adminPassword = s.adminPassword
+	c.adminPasswdHash = s.adminPasswdHash
 }
 
+// SetAppName sets the application name.
 func (c *configImplementation) SetAppName(v string) { c.appName = v }
 
+// GetAppName returns the application name.
 func (c *configImplementation) GetAppName() string { return c.appName }
 
+// SetAppEnv sets the application environment.
 func (c *configImplementation) SetAppEnv(v string) { c.appEnv = v }
 
+// GetAppEnv returns the application environment.
 func (c *configImplementation) GetAppEnv() string { return c.appEnv }
 
+// SetAppHost sets the listen host.
 func (c *configImplementation) SetAppHost(v string) { c.appHost = v }
 
+// GetAppHost returns the listen host.
 func (c *configImplementation) GetAppHost() string { return c.appHost }
 
+// SetAppPort sets the listen port.
 func (c *configImplementation) SetAppPort(v string) { c.appPort = v }
 
+// GetAppPort returns the listen port.
 func (c *configImplementation) GetAppPort() string { return c.appPort }
 
+// SetAppUrl sets the external application URL.
 func (c *configImplementation) SetAppUrl(v string) { c.appUrl = v }
 
+// GetAppUrl returns the external application URL.
 func (c *configImplementation) GetAppUrl() string { return c.appUrl }
 
+// SetAppDebug sets debug mode.
 func (c *configImplementation) SetAppDebug(v bool) { c.appDebug = v }
 
+// GetAppDebug returns debug mode.
 func (c *configImplementation) GetAppDebug() bool { return c.appDebug }
 
-func (c *configImplementation) IsEnvDevelopment() bool { return c.appEnv == "development" }
+// SetDataDir sets the data directory.
+func (c *configImplementation) SetDataDir(v string) { c.dataDir = v }
 
-func (c *configImplementation) IsEnvLocal() bool { return c.appEnv == "local" }
+// GetDataDir returns the data directory.
+func (c *configImplementation) GetDataDir() string { return c.dataDir }
 
-func (c *configImplementation) IsEnvProduction() bool { return c.appEnv == "production" }
+// GetCredentialsKey returns the configured credential key override.
+func (c *configImplementation) GetCredentialsKey() string { return c.credentialsKey }
 
-func (c *configImplementation) IsEnvStaging() bool { return c.appEnv == "staging" }
+// GetAdminPassword returns the initial admin password override.
+func (c *configImplementation) GetAdminPassword() string { return c.adminPassword }
 
-func (c *configImplementation) IsEnvTesting() bool { return c.appEnv == "testing" }
+// GetAdminPasswordHash returns the admin password hash override.
+func (c *configImplementation) GetAdminPasswordHash() string { return c.adminPasswdHash }
 
-// ============================================================================
-// Database Config Implementation
-// ============================================================================
+// IsEnvDevelopment reports whether the environment is development.
+func (c *configImplementation) IsEnvDevelopment() bool {
+	return c.appEnv == APP_ENVIRONMENT_DEVELOPMENT
+}
+
+// IsEnvLocal reports whether the environment is local.
+func (c *configImplementation) IsEnvLocal() bool { return c.appEnv == APP_ENVIRONMENT_LOCAL }
+
+// IsEnvProduction reports whether the environment is production.
+func (c *configImplementation) IsEnvProduction() bool { return c.appEnv == APP_ENVIRONMENT_PRODUCTION }
+
+// IsEnvStaging reports whether the environment is staging.
+func (c *configImplementation) IsEnvStaging() bool { return c.appEnv == APP_ENVIRONMENT_STAGING }
+
+// IsEnvTesting reports whether the environment is testing.
+func (c *configImplementation) IsEnvTesting() bool { return c.appEnv == APP_ENVIRONMENT_TESTING }
 
 func (c *configImplementation) setDatabaseConfig(conns map[string]DatabaseConnectionConfigInterface) {
 	c.databaseConnections = conns
 }
 
-// defaultConnection returns the default database connection configuration.
-// It falls back to nil if no connections are configured.
 func (c *configImplementation) defaultConnection() DatabaseConnectionConfigInterface {
 	if c == nil {
 		return nil
@@ -198,21 +239,7 @@ func (c *configImplementation) defaultConnection() DatabaseConnectionConfigInter
 	return nil
 }
 
-// ensureDefaultConnection returns the default connection, creating one if none exists.
-func (c *configImplementation) ensureDefaultConnection() *databaseConnectionSettings {
-	if c.databaseConnections == nil {
-		c.databaseConnections = map[string]DatabaseConnectionConfigInterface{}
-	}
-	for _, conn := range c.databaseConnections {
-		if s, ok := conn.(*databaseConnectionSettings); ok && s.isDefault {
-			return s
-		}
-	}
-	s := &databaseConnectionSettings{name: defaultConnectionName, isDefault: true}
-	c.databaseConnections[defaultConnectionName] = s
-	return s
-}
-
+// SetDatabaseDefaultConnection renames the default connection.
 func (c *configImplementation) SetDatabaseDefaultConnection(v string) {
 	if v == "" {
 		return
@@ -231,6 +258,8 @@ func (c *configImplementation) SetDatabaseDefaultConnection(v string) {
 		return
 	}
 }
+
+// GetDatabaseDefaultConnection returns the default connection name.
 func (c *configImplementation) GetDatabaseDefaultConnection() string {
 	if conn := c.defaultConnection(); conn != nil {
 		return conn.GetName()
@@ -238,6 +267,7 @@ func (c *configImplementation) GetDatabaseDefaultConnection() string {
 	return ""
 }
 
+// GetDatabaseConnections returns all configured database connections.
 func (c *configImplementation) GetDatabaseConnections() []DatabaseConnectionConfigInterface {
 	if c == nil || len(c.databaseConnections) == 0 {
 		return nil
@@ -249,6 +279,7 @@ func (c *configImplementation) GetDatabaseConnections() []DatabaseConnectionConf
 	return conns
 }
 
+// GetDatabaseConnectionByName returns one configured connection.
 func (c *configImplementation) GetDatabaseConnectionByName(name string) DatabaseConnectionConfigInterface {
 	if c == nil || c.databaseConnections == nil {
 		return nil

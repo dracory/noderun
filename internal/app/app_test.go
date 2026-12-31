@@ -18,6 +18,7 @@ func newTestConfig(t *testing.T) config.ConfigInterface {
 	t.Setenv("APP_NAME", "NodeRunTest")
 	t.Setenv("APP_URL", "http://localhost:8080")
 	t.Setenv("APP_DEBUG", "true")
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", fmt.Sprintf("file:noderun_test_%d?mode=memory&cache=shared", time.Now().UnixNano()))
 	cfg, err := config.NewFromEnv()

@@ -6,7 +6,8 @@ import (
 	"github.com/dracory/noderun/internal/config"
 
 	neatdatabase "github.com/dracory/neat/database"
-	_ "github.com/tursodatabase/libsql-client-go/libsql"
+	_ "github.com/go-sql-driver/mysql"
+	_ "github.com/lib/pq"
 	_ "modernc.org/sqlite"
 )
 
