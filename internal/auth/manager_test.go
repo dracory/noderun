@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -275,7 +276,7 @@ func TestLogoutRequiresPostAndCSRF(t *testing.T) {
 	m := newTestManager(t)
 	recorder := httptest.NewRecorder()
 	bootRequest := httptest.NewRequest(http.MethodGet, "/", nil)
-	id, s, err := m.createSession(recorder, bootRequest)
+	id, s, err := m.createSession(recorder, bootRequest, m.cookieName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +340,7 @@ func TestSessionStoreIsBounded(t *testing.T) {
 	m := newTestManager(t)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	for i := 0; i < maxSessions+10; i++ {
-		if _, _, err := m.createSession(httptest.NewRecorder(), req); err != nil {
+		if _, _, err := m.createSession(httptest.NewRecorder(), req, m.cookieName); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -432,7 +433,7 @@ func TestSecureCookieForDirectTLSConfigAndTrustedProxy(t *testing.T) {
 	m := newTestManager(t)
 	m.secureCookies = true
 	rec := httptest.NewRecorder()
-	if _, _, err := m.createSession(rec, newRequest()); err != nil {
+	if _, _, err := m.createSession(rec, newRequest(), m.cookieName); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(rec.Header().Get("Set-Cookie"), "Secure") {
@@ -444,7 +445,7 @@ func TestSecureCookieForDirectTLSConfigAndTrustedProxy(t *testing.T) {
 	req := newRequest()
 	req.Header.Set("X-Forwarded-Proto", "https")
 	rec = httptest.NewRecorder()
-	if _, _, err := m.createSession(rec, req); err != nil {
+	if _, _, err := m.createSession(rec, req, m.cookieName); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(rec.Header().Get("Set-Cookie"), "Secure") {
@@ -580,5 +581,45 @@ func TestSessionCookieUsesStrictSameSite(t *testing.T) {
 	_ = resp.Body.Close()
 	if !strings.Contains(resp.Header.Get("Set-Cookie"), "SameSite=Strict") {
 		t.Fatalf("Set-Cookie = %q, want SameSite=Strict", resp.Header.Get("Set-Cookie"))
+	}
+}
+
+func TestInitializePasswordDoesNotClobberExistingCredential(t *testing.T) {
+	m, err := NewManager(Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.passwordPath(), []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.initializePassword("replacement-password"); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("initializePassword error = %v, want os.ErrExist", err)
+	}
+	contents, err := os.ReadFile(m.passwordPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents) != "existing" {
+		t.Fatalf("password file = %q, want existing credential", contents)
+	}
+}
+
+func TestAnonymousLoginFormUsesSeparateCookie(t *testing.T) {
+	m := newTestManager(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	m.LoginHandler(rec, req)
+	cookies := rec.Result().Cookies()
+	formCookie := false
+	for _, cookie := range cookies {
+		if cookie.Name == m.cookieName {
+			t.Fatalf("login form replaced authenticated cookie: %+v", cookie)
+		}
+		if cookie.Name == m.formCookieName {
+			formCookie = true
+		}
+	}
+	if !formCookie {
+		t.Fatal("login form did not set its anonymous form cookie")
 	}
 }

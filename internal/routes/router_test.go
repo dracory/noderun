@@ -172,28 +172,27 @@ func TestHeadMethodReachesCatchallUnchanged(t *testing.T) {
 	}
 }
 
-func TestGzipOnlyEncodingDropsDeflateOnlyRequests(t *testing.T) {
-	middleware := gzipOnlyEncoding()
-	handler := middleware.Execute(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Accept-Encoding"); got != "" {
-			t.Fatalf("Accept-Encoding = %q, want removed", got)
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Accept-Encoding", "deflate")
-	handler.ServeHTTP(httptest.NewRecorder(), req)
+func TestNormalizedGzipEncodingDropsDeflateOnlyRequests(t *testing.T) {
+	if got := normalizedGzipEncoding("deflate"); got != "" {
+		t.Fatalf("normalized encoding = %q, want empty", got)
+	}
 }
 
-func TestGzipOnlyEncodingPreservesFractionalQuality(t *testing.T) {
-	middleware := gzipOnlyEncoding()
+func TestNormalizedGzipEncodingPreservesFractionalQuality(t *testing.T) {
+	if got := normalizedGzipEncoding("deflate, gzip;q=0.5"); got != "gzip" {
+		t.Fatalf("normalized encoding = %q, want gzip", got)
+	}
+}
+
+func TestGzipCompressionDoesNotRewriteWorkflowRequestHeaders(t *testing.T) {
+	middleware := gzipCompression()
 	handler := middleware.Execute(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Accept-Encoding"); got != "gzip" {
-			t.Fatalf("Accept-Encoding = %q, want gzip", got)
+		if got := r.Header.Get("Accept-Encoding"); got != "br, gzip" {
+			t.Fatalf("workflow Accept-Encoding = %q, want original client header", got)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Accept-Encoding", "deflate, gzip;q=0.5")
+	req.Header.Set("Accept-Encoding", "br, gzip")
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 }
