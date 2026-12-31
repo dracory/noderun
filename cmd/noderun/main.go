@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -49,6 +50,9 @@ func runCLI(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	port := fs.String("port", "", "listen port")
 	dataDir := fs.String("data-dir", "", "data directory")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if fs.NArg() != 0 {
@@ -90,6 +94,9 @@ func runResetPassword(args []string, stdin *os.File, stdout, stderr io.Writer) i
 	fs.SetOutput(stderr)
 	dataDirFlag := fs.String("data-dir", "", "data directory")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if fs.NArg() != 0 {
@@ -166,6 +173,19 @@ func runServer(overrides config.Overrides) error {
 		return fmt.Errorf("listen on %s: %w", address, err)
 	}
 
+	var tlsConfig *tls.Config
+	if cfg.GetTLSCertFile() != "" {
+		certificate, err := tls.LoadX509KeyPair(cfg.GetTLSCertFile(), cfg.GetTLSKeyFile())
+		if err != nil {
+			_ = listener.Close()
+			return fmt.Errorf("load TLS certificate and key: %w", err)
+		}
+		tlsConfig = &tls.Config{
+			Certificates: []tls.Certificate{certificate},
+			MinVersion:   tls.VersionTLS12,
+		}
+	}
+
 	a, err := app.New(cfg)
 	if err != nil {
 		_ = listener.Close()
@@ -180,11 +200,12 @@ func runServer(overrides config.Overrides) error {
 	server := &http.Server{
 		Handler:           routes.CleanDuplicateSlashes(routes.Router(a)),
 		ReadHeaderTimeout: 5 * time.Second,
+		TLSConfig:         tlsConfig,
 	}
 	serveErr := make(chan error, 1)
 	go func() {
-		if cfg.GetTLSCertFile() != "" {
-			serveErr <- server.ServeTLS(listener, cfg.GetTLSCertFile(), cfg.GetTLSKeyFile())
+		if tlsConfig != nil {
+			serveErr <- server.ServeTLS(listener, "", "")
 			return
 		}
 		serveErr <- server.Serve(listener)

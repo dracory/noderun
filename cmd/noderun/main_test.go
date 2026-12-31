@@ -99,3 +99,15 @@ func TestResolveDataDirDecodesEnvironmentValue(t *testing.T) {
 		t.Fatalf("resolveDataDir() = %q, want %q", got, dir)
 	}
 }
+
+func TestHelpExitsSuccessfully(t *testing.T) {
+	for _, args := range [][]string{
+		{"reset-password", "--help"},
+		{"--port", "8081", "--help"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := runCLI(args, nil, &stdout, &stderr); code != 0 {
+			t.Fatalf("runCLI(%v) exit = %d, want 0", args, code)
+		}
+	}
+}
