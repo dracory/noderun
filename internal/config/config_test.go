@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/dracory/env"
@@ -345,5 +346,17 @@ func TestPortToInt(t *testing.T) {
 		if result != tt.expected {
 			t.Errorf("portToInt(%q, %q) = %d, expected %d", tt.port, tt.driver, result, tt.expected)
 		}
+	}
+}
+
+func TestNewFromEnvUnsupportedDriver(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, "mssql")
+	_, err := NewFromEnv()
+	if err == nil {
+		t.Fatal("NewFromEnv() should fail for an unsupported database driver")
+	}
+	if !strings.Contains(err.Error(), "DB_DRIVER") {
+		t.Fatalf("NewFromEnv() error = %v, want DB_DRIVER validation", err)
 	}
 }

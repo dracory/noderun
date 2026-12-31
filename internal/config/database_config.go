@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +23,15 @@ func defaultConnectionFromEnv(env *envValidator) *databaseConnectionSettings {
 	//
 	// The database driver to use for the application.
 	// Supported values: sqlite, turso, postgres, mysql
-	driver := env.GetStringOrError(KEY_DEFAULT_DB_DRIVER, "select the database driver (e.g., sqlite, postgres)")
+	driver := strings.ToLower(env.GetStringOrError(KEY_DEFAULT_DB_DRIVER, "select the database driver (e.g., sqlite, postgres)"))
+	if driver == "mariadb" {
+		driver = driverMySQL
+	}
+	switch driver {
+	case driverSQLite, driverTurso, driverMySQL, driverPostgres:
+	default:
+		env.Add(fmt.Errorf("%s must be one of sqlite, turso, postgres, mysql", KEY_DEFAULT_DB_DRIVER))
+	}
 	name := defaultConnectionName
 
 	// Database Host

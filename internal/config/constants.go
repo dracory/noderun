@@ -16,6 +16,8 @@ const APP_ENVIRONMENT_TESTING = "testing"
 
 const driverSQLite = "sqlite"
 const driverTurso = "turso"
+const driverMySQL = "mysql"
+const driverPostgres = "postgres"
 const defaultConnectionName = "default"
 
 // ============================================================================
