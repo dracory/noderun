@@ -934,3 +934,20 @@ func (m *Manager) Unauthorized(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Error(w, "authentication required", http.StatusUnauthorized)
 }
+
+// ResetPasswordInDataDir replaces the admin password without loading or
+// validating any existing credential file. It is used by the recovery CLI.
+func ResetPasswordInDataDir(dataDir, password string) error {
+	if dataDir == "" {
+		return errors.New("auth: data directory is empty")
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return fmt.Errorf("auth: create data directory: %w", err)
+	}
+	m := &Manager{
+		dataDir:  dataDir,
+		sessions: map[string]*session{},
+		attempts: map[string]*loginAttempts{},
+	}
+	return m.ResetPassword(password)
+}

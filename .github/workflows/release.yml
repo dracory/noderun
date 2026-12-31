@@ -1,0 +1,121 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            ext: ''
+          - goos: linux
+            goarch: arm64
+            ext: ''
+          - goos: darwin
+            goarch: amd64
+            ext: ''
+          - goos: darwin
+            goarch: arm64
+            ext: ''
+          - goos: windows
+            goarch: amd64
+            ext: .exe
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: true
+      - name: enforce minimum release version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          tag = os.environ["RELEASE_TAG"]
+          identifier = r"(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)"
+          pattern = rf"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-({identifier}(?:\.{identifier})*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?"
+          m = re.fullmatch(pattern, tag)
+          if not m:
+              sys.exit(f"release tag {tag!r} is not strict semantic versioning")
+          version = tuple(map(int, m.group(1, 2, 3)))
+          prerelease = m.group(4)
+          if version < (0, 31, 0) or (version == (0, 31, 0) and prerelease):
+              sys.exit(f"release tag {tag!r} is below v0.31.0")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"RELEASE_PRERELEASE={'true' if prerelease else 'false'}\n")
+          PY
+      - name: build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p artifacts
+          VERSION="${RELEASE_TAG#v}"
+          BINARY="noderun${{ matrix.ext }}"
+          go build -trimpath -ldflags="-s -w -X github.com/dracory/noderun/internal/config.Version=${VERSION}" -o "artifacts/${BINARY}" ./cmd/noderun
+          if [[ "${{ matrix.goos }}" == "windows" ]]; then
+            (cd artifacts && zip -q "noderun-${{ matrix.goos }}-${{ matrix.goarch }}.zip" "${BINARY}" && rm "${BINARY}")
+          else
+            tar -czf "artifacts/noderun-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" -C artifacts "${BINARY}"
+            rm "artifacts/${BINARY}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noderun-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: artifacts/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: validate release tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          tag = os.environ["RELEASE_TAG"]
+          identifier = r"(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)"
+          pattern = rf"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-({identifier}(?:\.{identifier})*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?"
+          m = re.fullmatch(pattern, tag)
+          if not m:
+              sys.exit(f"release tag {tag!r} is not strict semantic versioning")
+          version = tuple(map(int, m.group(1, 2, 3)))
+          prerelease = m.group(4)
+          if version < (0, 31, 0) or (version == (0, 31, 0) and prerelease):
+              sys.exit(f"release tag {tag!r} is below v0.31.0")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"RELEASE_PRERELEASE={'true' if prerelease else 'false'}\n")
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: checksums
+        run: |
+          cd artifacts
+          sha256sum noderun-* > SHA256SUMS
+      - name: create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=()
+          if [[ "$RELEASE_PRERELEASE" == "true" ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" artifacts/* --generate-notes "${prerelease[@]}"

@@ -65,6 +65,8 @@ type AppConfigInterface interface {
 	GetCredentialsKey() string
 	GetAdminPassword() string
 	GetAdminPasswordHash() string
+	GetTLSCertFile() string
+	GetTLSKeyFile() string
 	GetTrustProxy() bool
 
 	IsEnvDevelopment() bool
@@ -116,6 +118,8 @@ type configImplementation struct {
 	credentialsKey  string
 	adminPassword   string
 	adminPasswdHash string
+	tlsCertFile     string
+	tlsKeyFile      string
 	trustProxy      bool
 
 	databaseConnections map[string]DatabaseConnectionConfigInterface
@@ -134,6 +138,7 @@ func NewFromEnv(overrides ...Overrides) (ConfigInterface, error) {
 	v := &envValidator{}
 	cfg := &configImplementation{}
 
+	appURLConfigured := env.GetString(KEY_APP_URL) != ""
 	cfg.setAppConfig(appConfig(v))
 	cfg.setDatabaseConfig(databaseConfig(v, cfg.GetDataDir()))
 
@@ -149,6 +154,9 @@ func NewFromEnv(overrides ...Overrides) (ConfigInterface, error) {
 			cfg.SetDataDir(override.DataDir)
 			cfg.setDatabaseConfig(databaseConfig(v, cfg.GetDataDir()))
 		}
+	}
+	if !appURLConfigured {
+		cfg.SetAppUrl(defaultAppURL(cfg.GetAppHost(), cfg.GetAppPort(), cfg.GetTLSCertFile() != ""))
 	}
 
 	validateAppSettings(v, cfg)
@@ -173,6 +181,8 @@ func (c *configImplementation) setAppConfig(s appSettings) {
 	c.credentialsKey = s.credentialsKey
 	c.adminPassword = s.adminPassword
 	c.adminPasswdHash = s.adminPasswdHash
+	c.tlsCertFile = s.tlsCertFile
+	c.tlsKeyFile = s.tlsKeyFile
 	c.trustProxy = s.trustProxy
 }
 
@@ -226,6 +236,12 @@ func (c *configImplementation) GetAdminPassword() string { return c.adminPasswor
 
 // GetAdminPasswordHash returns the admin password hash override.
 func (c *configImplementation) GetAdminPasswordHash() string { return c.adminPasswdHash }
+
+// GetTLSCertFile returns the optional TLS certificate file.
+func (c *configImplementation) GetTLSCertFile() string { return c.tlsCertFile }
+
+// GetTLSKeyFile returns the optional TLS private key file.
+func (c *configImplementation) GetTLSKeyFile() string { return c.tlsKeyFile }
 
 // GetTrustProxy reports whether sanitized proxy forwarding headers are trusted.
 func (c *configImplementation) GetTrustProxy() bool { return c.trustProxy }

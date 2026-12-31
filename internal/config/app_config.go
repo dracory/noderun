@@ -14,7 +14,8 @@ func appConfig(env *envValidator) appSettings {
 	dataDir := env.GetStringOrDefault(KEY_DATA_DIR, DefaultDataDir())
 	host := env.GetStringOrDefault(KEY_APP_HOST, "127.0.0.1")
 	port := env.GetStringOrDefault(KEY_APP_PORT, "8080")
-	url := env.GetStringOrDefault(KEY_APP_URL, defaultAppURL(host, port))
+	tlsCertFile := env.GetString(KEY_TLS_CERT_FILE)
+	url := env.GetStringOrDefault(KEY_APP_URL, defaultAppURL(host, port, tlsCertFile != ""))
 
 	return appSettings{
 		name:            env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
@@ -27,6 +28,8 @@ func appConfig(env *envValidator) appSettings {
 		credentialsKey:  secretString(KEY_CREDENTIALS_KEY),
 		adminPassword:   secretString(KEY_ADMIN_PASSWORD),
 		adminPasswdHash: env.GetString(KEY_ADMIN_PASSWORD_HASH),
+		tlsCertFile:     tlsCertFile,
+		tlsKeyFile:      env.GetString(KEY_TLS_KEY_FILE),
 		trustProxy:      env.GetBool(KEY_TRUST_PROXY),
 	}
 }
@@ -43,6 +46,8 @@ type appSettings struct {
 	credentialsKey  string
 	adminPassword   string
 	adminPasswdHash string
+	tlsCertFile     string
+	tlsKeyFile      string
 	trustProxy      bool
 }
 
@@ -68,7 +73,7 @@ func DefaultDataDir() string {
 	return filepath.Join(".", "noderun-data")
 }
 
-func defaultAppURL(host, port string) string {
+func defaultAppURL(host, port string, tlsEnabled bool) string {
 	displayHost := host
 	if displayHost == "" || displayHost == "0.0.0.0" || displayHost == "::" {
 		displayHost = "127.0.0.1"
@@ -76,7 +81,11 @@ func defaultAppURL(host, port string) string {
 	if ip := net.ParseIP(displayHost); ip != nil && ip.To4() == nil {
 		displayHost = "[" + displayHost + "]"
 	}
-	return "http://" + displayHost + ":" + port
+	scheme := "http"
+	if tlsEnabled {
+		scheme = "https"
+	}
+	return scheme + "://" + displayHost + ":" + port
 }
 
 func validateAppSettings(env *envValidator, cfg ConfigInterface) {
@@ -94,5 +103,16 @@ func validateAppSettings(env *envValidator, cfg ConfigInterface) {
 	}
 	if cfg.GetDataDir() == "" {
 		env.Add(fmt.Errorf("%s must not be empty", KEY_DATA_DIR))
+	}
+	if (cfg.GetTLSCertFile() == "") != (cfg.GetTLSKeyFile() == "") {
+		env.Add(fmt.Errorf("%s and %s must either both be set or both be empty", KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE))
+	}
+	for key, path := range map[string]string{KEY_TLS_CERT_FILE: cfg.GetTLSCertFile(), KEY_TLS_KEY_FILE: cfg.GetTLSKeyFile()} {
+		if path == "" {
+			continue
+		}
+		if info, err := os.Stat(path); err != nil || info.IsDir() {
+			env.Add(fmt.Errorf("%s must be a readable file", key))
+		}
 	}
 }

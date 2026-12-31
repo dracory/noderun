@@ -1,3 +1,4 @@
 package config
 
-const Version = "0.2.0"
+// Version is the NodeRun application version.
+var Version = "0.31.0"
