@@ -337,6 +337,25 @@ func TestConnectionNeatConfigMySQLDefaultBuildsVerifiedTLSDSN(t *testing.T) {
 	}
 }
 
+func TestPostgresDefaultSSLModeRemainsRequire(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_DATA_DIR, t.TempDir())
+	t.Setenv(KEY_DEFAULT_DB_DRIVER, driverPostgres)
+	t.Setenv(KEY_DEFAULT_DB_HOST, "db.example.com")
+	t.Setenv(KEY_DEFAULT_DB_DATABASE, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_USERNAME, "noderun")
+	t.Setenv(KEY_DEFAULT_DB_PASSWORD, "secret")
+
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatalf("NewFromEnv() error = %v", err)
+	}
+	conn := cfg.GetDatabaseConnectionByName(defaultConnectionName)
+	if conn.GetSSLMode() != "require" {
+		t.Fatalf("PostgreSQL SSL mode = %q, want require", conn.GetSSLMode())
+	}
+}
+
 func TestInMemoryTursoDisablesConnectionExpiry(t *testing.T) {
 	clearConfigEnv(t)
 	t.Setenv("NODERUN_DATA_DIR", t.TempDir())

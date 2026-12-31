@@ -109,7 +109,7 @@ Configuration precedence is:
 | `DB_USERNAME` | unset | PostgreSQL/MySQL username |
 | `DB_PASSWORD` | unset | PostgreSQL/MySQL password |
 | `DB_DSN` | unset | Driver-specific DSN override |
-| `DB_SSL_MODE` | `verify-full` | PostgreSQL SSL mode; mapped to MySQL TLS for component connections |
+| `DB_SSL_MODE` | `verify-full` for MySQL, `require` for PostgreSQL | SSL mode for component connections |
 | `DB_CHARSET` | `utf8mb4` | MySQL charset |
 | `DB_MAX_OPEN_CONNS` | `25` (`1` for SQLite) | Maximum open connections |
 | `DB_MAX_IDLE_CONNS` | `5` (`1` for SQLite) | Maximum idle connections |
@@ -148,7 +148,7 @@ DB_PASSWORD=secret \
 noderun
 ```
 
-When `DB_DSN` is unset for MySQL or MariaDB, `DB_SSL_MODE` is translated to the driver's TLS setting. The default `verify-full` requires verified TLS. Use `require` for encryption without certificate verification, or `disable` only on trusted networks.
+When `DB_DSN` is unset for MySQL or MariaDB, `DB_SSL_MODE` is translated to the driver's TLS setting. The MySQL/MariaDB default `verify-full` requires verified TLS. Use `require` for encryption without certificate verification, or `disable` only on trusted networks. PostgreSQL keeps its historical `require` default unless `DB_SSL_MODE` is set explicitly.
 
 ## Data directory and backup
 
