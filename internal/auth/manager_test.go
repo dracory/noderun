@@ -560,3 +560,25 @@ func TestResetPasswordRejectsNewlines(t *testing.T) {
 		t.Fatal("password containing newline accepted")
 	}
 }
+
+func TestSessionCookieUsesStrictSameSite(t *testing.T) {
+	m := newTestManager(t)
+	server := httptest.NewServer(http.HandlerFunc(m.LoginHandler))
+	defer server.Close()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := server.Client()
+	client.Jar = jar
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+	csrf := csrfFromLogin(t, client, server.URL)
+	resp, err := client.PostForm(server.URL, url.Values{"csrf_token": {csrf}, "password": {testPassword}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if !strings.Contains(resp.Header.Get("Set-Cookie"), "SameSite=Strict") {
+		t.Fatalf("Set-Cookie = %q, want SameSite=Strict", resp.Header.Get("Set-Cookie"))
+	}
+}
