@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"bufio"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -12,6 +14,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 const testPassword = "correct-horse"
@@ -378,5 +383,97 @@ func TestConcurrentLoginFailuresAreThrottled(t *testing.T) {
 	}
 	if tooMany == 0 {
 		t.Fatal("concurrent wrong-password attempts were not throttled")
+	}
+}
+
+func TestTruncatedBcryptHashIsRejected(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hash) != 60 {
+		t.Fatalf("bcrypt hash length = %d, want 60", len(hash))
+	}
+	if _, err := NewManager(Options{DataDir: t.TempDir(), PasswordHash: string(hash)}); err != nil {
+		t.Fatalf("valid bcrypt hash rejected: %v", err)
+	}
+	if _, err := NewManager(Options{DataDir: t.TempDir(), PasswordHash: string(hash[:len(hash)-1])}); err == nil {
+		t.Fatal("truncated bcrypt hash accepted")
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, passwordFile), hash[:len(hash)-1], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewManager(Options{DataDir: dir}); err == nil {
+		t.Fatal("truncated stored bcrypt hash accepted")
+	}
+}
+
+func TestSessionCookieNameSeparatesSameHostPorts(t *testing.T) {
+	first := SessionCookieName("http://localhost:8080")
+	second := SessionCookieName("http://localhost:9090")
+	if first == sessionCookie || second == sessionCookie {
+		t.Fatal("configured instances should not use the shared default cookie name")
+	}
+	if first == second {
+		t.Fatalf("cookie name %q is shared across ports", first)
+	}
+	if SessionCookieName("https://example.test") != SessionCookieName("https://example.test:443") {
+		t.Fatal("explicit and default HTTPS ports should use the same instance cookie")
+	}
+}
+
+func TestSecureCookieForDirectTLSConfigAndTrustedProxy(t *testing.T) {
+	newRequest := func() *http.Request {
+		return httptest.NewRequest(http.MethodGet, "http://localhost/", nil)
+	}
+	m := newTestManager(t)
+	m.secureCookies = true
+	rec := httptest.NewRecorder()
+	if _, _, err := m.createSession(rec, newRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.Header().Get("Set-Cookie"), "Secure") {
+		t.Fatalf("secure-cookie config did not mark cookie: %s", rec.Header().Get("Set-Cookie"))
+	}
+
+	m = newTestManager(t)
+	m.trustProxy = true
+	req := newRequest()
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec = httptest.NewRecorder()
+	if _, _, err := m.createSession(rec, req); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.Header().Get("Set-Cookie"), "Secure") {
+		t.Fatalf("trusted forwarded TLS did not mark cookie: %s", rec.Header().Get("Set-Cookie"))
+	}
+}
+
+func TestTrustedProxyControlsLoginRateLimitIdentity(t *testing.T) {
+	m := newTestManager(t)
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/", nil)
+	req.RemoteAddr = "10.0.0.1:1234"
+	req.Header.Set("X-Forwarded-For", "198.51.100.10, 10.0.0.1")
+	if got := m.clientIP(req); got != "10.0.0.1" {
+		t.Fatalf("untrusted client IP = %q, want remote address", got)
+	}
+	m.trustProxy = true
+	if got := m.clientIP(req); got != "198.51.100.10" {
+		t.Fatalf("trusted client IP = %q, want forwarded address", got)
+	}
+}
+
+func TestCloseSessionWebsockets(t *testing.T) {
+	m := newTestManager(t)
+	server, client := net.Pipe()
+	defer func() { _ = client.Close() }()
+	_ = m.TrackWebsocket("session-id", server)
+	m.closeSessionWebsockets("session-id")
+	_ = server.SetReadDeadline(time.Now().Add(time.Second))
+	_, err := bufio.NewReader(client).ReadByte()
+	if err == nil {
+		t.Fatal("tracked websocket connection remained open")
 	}
 }

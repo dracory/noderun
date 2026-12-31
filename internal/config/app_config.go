@@ -27,6 +27,7 @@ func appConfig(env *envValidator) appSettings {
 		credentialsKey:  env.GetString(KEY_CREDENTIALS_KEY),
 		adminPassword:   os.Getenv(KEY_ADMIN_PASSWORD),
 		adminPasswdHash: env.GetString(KEY_ADMIN_PASSWORD_HASH),
+		trustProxy:      env.GetBool(KEY_TRUST_PROXY),
 	}
 }
 
@@ -42,6 +43,7 @@ type appSettings struct {
 	credentialsKey  string
 	adminPassword   string
 	adminPasswdHash string
+	trustProxy      bool
 }
 
 // DefaultDataDir returns the per-user data directory used when neither the
