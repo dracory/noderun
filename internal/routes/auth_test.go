@@ -18,7 +18,12 @@ func TestUnauthenticatedAdminAPIAndNodeEndpointsAreRejected(t *testing.T) {
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
 
 	t.Run("admin ui is not served", func(t *testing.T) {
-		resp, err := client.Get(server.URL + "/")
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", "text/html")
+		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -39,6 +44,17 @@ func TestUnauthenticatedAdminAPIAndNodeEndpointsAreRejected(t *testing.T) {
 		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("POST /api status = %d, want 401", resp.StatusCode)
+		}
+	})
+
+	t.Run("get node endpoint returns 401 without a redirect", func(t *testing.T) {
+		resp, err := server.Client().Get(server.URL + "/hook")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("GET /hook status = %d, want 401", resp.StatusCode)
 		}
 	})
 

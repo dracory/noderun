@@ -43,4 +43,7 @@ tasks:
   clean:
     desc: Clean build artifacts
     cmds:
-      - rm -rf bin dist coverage.out
+      - cmd: rm -rf bin dist tmp coverage.out
+        platforms: [linux, darwin]
+      - cmd: if exist bin rmdir /s /q bin & if exist dist rmdir /s /q dist & if exist tmp rmdir /s /q tmp & if exist coverage.out del /q coverage.out
+        platforms: [windows]

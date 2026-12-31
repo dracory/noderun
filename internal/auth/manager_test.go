@@ -477,3 +477,50 @@ func TestCloseSessionWebsockets(t *testing.T) {
 		t.Fatal("tracked websocket connection remained open")
 	}
 }
+
+func TestWantsHTMLRequiresExplicitHTMLAccept(t *testing.T) {
+	tests := []struct {
+		name   string
+		accept string
+		want   bool
+	}{
+		{name: "empty", accept: "", want: false},
+		{name: "wildcard", accept: "*/*", want: false},
+		{name: "json", accept: "application/json", want: false},
+		{name: "html", accept: "text/html,application/xhtml+xml", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/hook", nil)
+			if tt.accept != "" {
+				req.Header.Set("Accept", tt.accept)
+			}
+			if got := wantsHTML(req); got != tt.want {
+				t.Fatalf("wantsHTML() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExistingSetupTokenPermissionsAreTightened(t *testing.T) {
+	dataDir := t.TempDir()
+	token := strings.Repeat("a", 64)
+	path := filepath.Join(dataDir, setupTokenFile)
+	if err := os.WriteFile(path, []byte(token), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewManager(Options{DataDir: dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.validSetupToken(token) {
+		t.Fatal("existing setup token was not preserved")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("setup token mode = %o, want 600", got)
+	}
+}

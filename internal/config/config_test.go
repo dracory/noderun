@@ -291,3 +291,60 @@ func TestNewFromEnvSQLiteDsnDoesNotRequireDatabase(t *testing.T) {
 		t.Fatalf("NewFromEnv() with sqlite DSN failed: %v", err)
 	}
 }
+
+func TestConnectionNeatConfigMySQLIPv6AndTimezone(t *testing.T) {
+	conn := &databaseConnectionSettings{
+		driver:   driverMySQL,
+		host:     "::1",
+		timezone: "America/New_York",
+	}
+
+	neatConfig := connectionNeatConfig(conn)
+	if neatConfig.Host != "[::1]" {
+		t.Fatalf("Host = %q, want bracketed IPv6 host", neatConfig.Host)
+	}
+	if neatConfig.Loc != "America/New_York" {
+		t.Fatalf("Loc = %q, want configured timezone", neatConfig.Loc)
+	}
+}
+
+func TestInMemoryTursoDisablesConnectionExpiry(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "turso")
+	t.Setenv("DB_DSN", "file:noderun?mode=memory&cache=shared")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := cfg.GetDatabaseConnectionByName("default")
+	if conn.GetConnMaxLifetimeSeconds() != 0 || conn.GetConnMaxIdleTimeSeconds() != 0 {
+		t.Fatalf("in-memory turso expiry = (%d,%d), want zero", conn.GetConnMaxLifetimeSeconds(), conn.GetConnMaxIdleTimeSeconds())
+	}
+}
+
+func TestRemoteTursoKeepsConnectionExpiry(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "turso")
+	t.Setenv("DB_DSN", "libsql://example.turso.io?mode=memory")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := cfg.GetDatabaseConnectionByName("default")
+	if conn.GetConnMaxLifetimeSeconds() == 0 || conn.GetConnMaxIdleTimeSeconds() == 0 {
+		t.Fatalf("remote turso expiry = (%d,%d), want nonzero", conn.GetConnMaxLifetimeSeconds(), conn.GetConnMaxIdleTimeSeconds())
+	}
+}
+
+func TestInvalidTablePrefixFailsValidation(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "sqlite")
+	t.Setenv("DB_DATABASE", ":memory:")
+	t.Setenv("DB_PREFIX", "1bad;")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), "DB_PREFIX") {
+		t.Fatalf("NewFromEnv error = %v, want DB_PREFIX validation", err)
+	}
+}

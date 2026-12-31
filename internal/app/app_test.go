@@ -168,3 +168,35 @@ func TestSetConfig(t *testing.T) {
 		t.Errorf("expected app name NodeRunTest, got %q", a.GetConfig().GetAppName())
 	}
 }
+
+func TestTablePrefixNamesEntityTables(t *testing.T) {
+	t.Setenv("APP_HOST", "127.0.0.1")
+	t.Setenv("APP_PORT", "8080")
+	t.Setenv("APP_ENV", "testing")
+	t.Setenv("APP_NAME", "NodeRunTest")
+	t.Setenv("APP_URL", "http://localhost:8080")
+	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("DB_DRIVER", "sqlite")
+	t.Setenv("DB_DATABASE", ":memory:")
+	t.Setenv("DB_PREFIX", "tenant_")
+	cfg, err := config.NewFromEnv()
+	if err != nil {
+		t.Fatalf("config.NewFromEnv failed: %v", err)
+	}
+
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	var tableName string
+	if err := a.GetDatabase().QueryRow("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tenant_entity'").Scan(&tableName); err != nil {
+		t.Fatalf("prefixed entity table missing: %v", err)
+	}
+	var unprefixed string
+	err = a.GetDatabase().QueryRow("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'entity'").Scan(&unprefixed)
+	if err == nil {
+		t.Fatal("unprefixed entity table exists despite DB_PREFIX")
+	}
+}

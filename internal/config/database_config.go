@@ -80,6 +80,9 @@ func defaultConnectionFromEnv(env *envValidator, dataDir string) *databaseConnec
 	//
 	// Optional prefix applied to table names by the ORM/query layer.
 	prefix := env.GetString(KEY_DEFAULT_DB_PREFIX)
+	if prefix != "" && !validTablePrefix(prefix) {
+		env.Add(fmt.Errorf("%s must contain only letters, digits, and underscores and must not start with a digit", KEY_DEFAULT_DB_PREFIX))
+	}
 
 	// Connection Pool - Max Open Connections
 	//
@@ -256,31 +259,44 @@ func connectionNeatConfig(conn DatabaseConnectionConfigInterface) db.ConnectionC
 	}
 
 	driver := strings.ToLower(strings.TrimSpace(conn.GetDriver()))
+	host := conn.GetHost()
+	loc := ""
+	if driver == driverMySQL {
+		if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+			host = "[" + host + "]"
+		}
+		loc = conn.GetTimezone()
+	}
 
 	return db.ConnectionConfig{
 		Driver:   contractsdb.Driver(driver),
 		Dsn:      conn.GetDSN(),
-		Host:     conn.GetHost(),
+		Host:     host,
 		Database: conn.GetDatabase(),
 		Username: conn.GetUsername(),
 		Password: conn.GetPassword(),
 		Charset:  conn.GetCharset(),
 		SSLMode:  conn.GetSSLMode(),
 		Timezone: conn.GetTimezone(),
+		Loc:      loc,
 		Prefix:   conn.GetPrefix(),
 		Port:     portToInt(conn.GetPort(), driver),
 	}
 }
 
 func isInMemorySQLite(driver, database, dsn string) bool {
-	if driver != driverSQLite {
+	if driver != driverSQLite && driver != driverTurso {
 		return false
 	}
 	effective := database
 	if dsn != "" {
 		effective = dsn
 	}
-	return effective == ":memory:" || strings.Contains(effective, "mode=memory") || strings.Contains(effective, ":memory:")
+	lower := strings.ToLower(effective)
+	if driver == driverTurso && (strings.HasPrefix(lower, "libsql://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "wss://")) {
+		return false
+	}
+	return effective == ":memory:" || strings.Contains(lower, "mode=memory") || strings.Contains(lower, ":memory:")
 }
 
 // isSQLiteLike returns true when the driver is SQLite or Turso (libsql),
@@ -313,4 +329,17 @@ func portToInt(port, driver string) int {
 		return 0
 	}
 	return v
+}
+
+func validTablePrefix(prefix string) bool {
+	for i, r := range prefix {
+		if r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			continue
+		}
+		if r >= '0' && r <= '9' && i > 0 {
+			continue
+		}
+		return false
+	}
+	return true
 }
