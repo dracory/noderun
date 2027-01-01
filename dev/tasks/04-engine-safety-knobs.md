@@ -83,17 +83,22 @@ lines 272–283). Prototype semantics: maxSteps `0` = engine default.
    mode through the host seam. Explicit unrestricted mode remains
    available as a deliberate host choice. Add engine/host tests covering
    the three states and keep existing `FileRoot` escape tests green.
-3. **`noderun` PR — operator configuration.** Add and validate
+3. **`nodeadmin` PR — runtime override alignment.** Consume the engine
+   change so Settings file-root overrides update the filesystem access
+   mode consistently: a saved root confines access, while clearing the
+   override restores the startup posture. Report the effective access
+   mode rather than describing an unset root as implicitly unrestricted.
+4. **`noderun` PR — operator configuration.** Add and validate
    `NODERUN_FILE_ROOT`, `NODERUN_FILE_ROOT_UNRESTRICTED`,
    `NODERUN_ALLOW_EXEC`, `NODERUN_MAX_STEPS`, and `NODERUN_MAX_INFLIGHT`
    in `internal/config`; defer `NODERUN_RUNNER_ID` until its lease-identity
    interaction is designed. Wire the values in `app.New`, create a
-   configured file root with mode `0o700`, reject relative roots and
-   conflicting root/unrestricted settings, log effective engine limits at
-   startup (including `file_root=disabled`), and warn loudly when
-   unrestricted filesystem access is enabled. Update README and
-   `.env.example`, then add config/app/engine tests.
-4. **Integration order.** Land the upstream PRs first and use their
+   configured file root with mode `0o700` without chmodding an existing
+   root, reject relative roots and conflicting root/unrestricted settings,
+   log effective engine limits at startup (including `file_root=disabled`),
+   and warn loudly when unrestricted filesystem access is enabled. Update
+   README and `.env.example`, then add config/app/engine tests.
+5. **Integration order.** Land the upstream PRs first and use their
    released versions in NodeRun when the owner cuts releases. If review
    needs a runnable downstream PR before release, pin temporary upstream
    pseudo-versions only as a clearly marked integration dependency, then
