@@ -6,7 +6,7 @@ require (
 	github.com/dracory/entitystore v1.29.1
 	github.com/dracory/env v1.4.0
 	github.com/dracory/envenc v1.5.0
-	github.com/dracory/neat v0.70.0
+	github.com/dracory/neat v0.71.0
 	github.com/dracory/nodeadmin v0.32.1
 	github.com/dracory/noderunner v0.32.2
 	github.com/dracory/nodestore v0.33.1
