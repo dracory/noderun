@@ -167,14 +167,15 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	engine.RunnerID = instanceRunnerID(cfg)
 	engine.RunnerVersion = config.Version
 	admin, err := nodeadmin.New(nodeadmin.Options{
-		Store:            nodeStore,
-		Engine:           engine,
-		AdminHomeURL:     "/",
-		NodeAdminURL:     "/",
-		EndpointBasePath: "/",
-		IsAccessAllowed:  authManager.IsAuthenticated,
-		OnUnauthorized:   authManager.Unauthorized,
-		GetAuthUserID:    authManager.AuthUserID,
+		Store:             nodeStore,
+		Engine:            engine,
+		AdminHomeURL:      "/",
+		NodeAdminURL:      "/",
+		EndpointBasePath:  "/",
+		IsAccessAllowed:   authManager.IsAuthenticated,
+		OnUnauthorized:    authManager.Unauthorized,
+		GetAuthUserID:     authManager.AuthUserID,
+		HTTPAuthenticator: authManager.AuthenticateNodeRequest,
 	})
 	if err != nil {
 		_ = neatDB.Close()

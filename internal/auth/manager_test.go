@@ -91,6 +91,30 @@ func TestLoginRequiresCSRFAndCreatesAuthenticatedSession(t *testing.T) {
 	}
 }
 
+func TestAuthenticateNodeRequestAcceptsBasicAdmin(t *testing.T) {
+	m := newTestManager(t)
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.SetBasicAuth("admin", testPassword)
+	user, ok := m.AuthenticateNodeRequest(req)
+	if !ok || user != "admin" {
+		t.Fatalf("AuthenticateNodeRequest = (%q, %v), want admin true", user, ok)
+	}
+}
+
+func TestAuthenticateNodeRequestRejectsBadBasicCredentials(t *testing.T) {
+	m := newTestManager(t)
+	for _, credentials := range [][2]string{
+		{"admin", "wrong-password"},
+		{"other", testPassword},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+		req.SetBasicAuth(credentials[0], credentials[1])
+		if user, ok := m.AuthenticateNodeRequest(req); ok {
+			t.Fatalf("AuthenticateNodeRequest(%q) = (%q, true), want false", credentials[0], user)
+		}
+	}
+}
+
 func mustParseURL(t *testing.T, raw string) *url.URL {
 	t.Helper()
 	u, err := url.Parse(raw)

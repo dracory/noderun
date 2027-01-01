@@ -390,6 +390,25 @@ func (m *Manager) AuthUserID(r *http.Request) string {
 	return ""
 }
 
+// AuthenticateNodeRequest authenticates node-served endpoints that opt into
+// admin credentials. An authenticated admin session is accepted first;
+// otherwise HTTP Basic must use username "admin" and the provisioned admin
+// password. Basic attempts share the login rate limiter.
+func (m *Manager) AuthenticateNodeRequest(r *http.Request) (string, bool) {
+	if m.IsAuthenticated(r) {
+		return m.AuthUserID(r), true
+	}
+	username, password, ok := r.BasicAuth()
+	if !ok || subtle.ConstantTimeCompare([]byte(username), []byte("admin")) != 1 {
+		return "", false
+	}
+	_, valid := m.verifyLogin(m.clientIP(r), password)
+	if !valid {
+		return "", false
+	}
+	return "admin", true
+}
+
 func (m *Manager) clientIP(r *http.Request) string {
 	if m.trustProxy {
 		forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0])

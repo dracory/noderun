@@ -1,6 +1,6 @@
 # Task 01 — Public flow endpoint surface for `listener:"main"` nodes
 
-Status: in progress (implementation planned 2027-01-01; revised 2026-01-01 after source re-verification;
+Status: implemented 2027-01-01 (PRs pending merge/release; revised 2026-01-01 after source re-verification;
 re-verified 2027-01-01 against the bumped pins — nodeadmin v0.33.0,
 noderunner v0.34.0: the auth-first dispatch in `admin.ServeHTTP` is
 unchanged and no public-endpoint seam has been added upstream (checked

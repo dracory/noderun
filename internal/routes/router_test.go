@@ -166,12 +166,11 @@ func TestPublicFlowEndpointServesWithoutSession(t *testing.T) {
 	}
 }
 
-func TestSubmitEndpointKeepsPerNodeAdminAuth(t *testing.T) {
-	a := newTestApp(t)
-	defer func() { _ = a.Close() }()
-	workflow := nodestore.NewWorkflow("wf-submit-auth").SetID("wf-submit-auth").SetNodes([]nodestore.NodeInterface{
+func deploySubmitAuthFlow(t *testing.T, a app.AppInterface, workflowID, path string) {
+	t.Helper()
+	workflow := nodestore.NewWorkflow(workflowID).SetID(workflowID).SetNodes([]nodestore.NodeInterface{
 		nodestore.NewNode("submit", "submitIn").SetData(map[string]interface{}{
-			"path":     "/upload",
+			"path":     path,
 			"listener": "main",
 			"auth":     "admin",
 		}),
@@ -182,6 +181,28 @@ func TestSubmitEndpointKeepsPerNodeAdminAuth(t *testing.T) {
 		nodestore.NewEdge("e1", "submit", "queue"),
 	})
 	deployWorkflow(t, a, workflow)
+}
+
+func awaitSubmittedBy(t *testing.T, a app.AppInterface, workflowID string) any {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if queue, ok := a.GetWorkflowEngine().QueueHandle(workflowID, "queue"); ok {
+			if items := queue.Items(); len(items) > 0 {
+				submit, _ := items[len(items)-1].Payload.GetMetadata()["submit"].(map[string]interface{})
+				return submit["submittedBy"]
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("no submitted message reached the queue")
+	return nil
+}
+
+func TestSubmitEndpointKeepsPerNodeAdminAuth(t *testing.T) {
+	a := newTestApp(t)
+	defer func() { _ = a.Close() }()
+	deploySubmitAuthFlow(t, a, "wf-submit-auth", "/upload")
 
 	server, authenticatedClient := authenticatedServer(t, Router(a))
 	defer server.Close()
@@ -214,20 +235,83 @@ func TestSubmitEndpointKeepsPerNodeAdminAuth(t *testing.T) {
 		t.Fatalf("authenticated submit status = %d, want 200", resp.StatusCode)
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if queue, ok := a.GetWorkflowEngine().QueueHandle("wf-submit-auth", "queue"); ok {
-			if items := queue.Items(); len(items) > 0 {
-				submit, _ := items[0].Payload.GetMetadata()["submit"].(map[string]interface{})
-				if submit["submittedBy"] == "admin" {
-					return
-				}
-				t.Fatalf("submittedBy = %v, want admin", submit["submittedBy"])
-			}
-		}
-		time.Sleep(20 * time.Millisecond)
+	if got := awaitSubmittedBy(t, a, "wf-submit-auth"); got != "admin" {
+		t.Fatalf("submittedBy = %v, want admin", got)
 	}
-	t.Fatal("no submitted message reached the queue")
+}
+
+func TestSubmitEndpointAcceptsBasicAdminCredentials(t *testing.T) {
+	a := newTestApp(t)
+	defer func() { _ = a.Close() }()
+	deploySubmitAuthFlow(t, a, "wf-submit-basic-auth", "/upload-basic")
+
+	server := httptest.NewServer(Router(a))
+	defer server.Close()
+
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/upload-basic?filename=hello.txt", strings.NewReader("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	req.SetBasicAuth("admin", "wrong-password")
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("wrong-password POST failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong-password submit status = %d, want 401", resp.StatusCode)
+	}
+
+	req, err = http.NewRequest(http.MethodPost, server.URL+"/upload-basic?filename=hello.txt", strings.NewReader("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	req.SetBasicAuth("admin", "test-password")
+	resp, err = server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("basic-auth POST failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("basic-auth submit status = %d, want 200", resp.StatusCode)
+	}
+	if got := awaitSubmittedBy(t, a, "wf-submit-basic-auth"); got != "admin" {
+		t.Fatalf("submittedBy = %v, want admin", got)
+	}
+}
+
+func TestReservedAdminPathFallsThroughPastWildcardFlow(t *testing.T) {
+	a := newTestApp(t)
+	defer func() { _ = a.Close() }()
+	deployHTTPTriggerFlow(t, a, "wf-wildcard-manifest", "/:tenant/manifest")
+
+	server := httptest.NewServer(Router(a))
+	defer server.Close()
+
+	resp, err := server.Client().Get(server.URL + "/tenant/manifest")
+	if err != nil {
+		t.Fatalf("GET /tenant/manifest failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("wildcard flow status = %d, want 200", resp.StatusCode)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/dashboard/manifest", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err = server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET /dashboard/manifest failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("reserved dashboard path status = %d, want 401", resp.StatusCode)
+	}
 }
 
 func TestRootEndpointServesAdmin(t *testing.T) {
