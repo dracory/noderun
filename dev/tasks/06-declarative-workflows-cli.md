@@ -1,9 +1,9 @@
 # Task 06 — Declarative Go workflows: CLI surface (GitOps flow management)
 
 Status: proposed (revised 2026-01-01 after nodestore/nodeadmin source
-verification; re-verified 2027-01-01 at the bumped pins: `golang.go` in
-nodestore v0.34.0, `workflow-export-golang` endpoint in nodeadmin
-v0.33.0 — analysis stands)
+verification; re-verified 2027-01-01 at the current pins: `golang.go` in
+nodestore v0.37.0, `workflow-export-golang` endpoint in nodeadmin
+v0.37.0 — analysis stands)
 Priority: P2 — differentiating feature; much already shipped
 Source: `kuikie.com/noderun/docs/migration/declarative-workflows.md`
 (prototype evaluated viable 2026-12-19)

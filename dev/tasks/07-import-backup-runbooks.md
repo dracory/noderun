@@ -1,8 +1,8 @@
 # Task 07 — Import/export CLI, backup command, and migration runbooks
 
 Status: proposed (revised 2026-01-01 after nodeadmin source verification;
-re-verified 2027-01-01 at the bumped pins — `nodered.go` import/export in
-nodestore v0.34.0, editor import/export endpoints in nodeadmin v0.33.0;
+re-verified 2027-01-01 at the current pins — `nodered.go` import/export in
+nodestore v0.37.0, editor import/export endpoints in nodeadmin v0.37.0;
 backup section updated post-f1409c4 for the removal of file-based admin
 credentials)
 Priority: P2 — onboarding + operability
@@ -49,7 +49,8 @@ import/export CLI, a safe backup command, and written runbooks.
      (verify how deployment is persisted — deployed flag on workflow,
      resume happens on next boot).
    - Report: node/edge/type counts, unknown node types (cross-check the
-     registered type registry — interacts with Task 02 contrib packs),
+     registered type registry — builtin+contrib packs are registered
+     since 2027-01-01, so unknown-type detection is now meaningful),
      scrubbed-secret warnings.
 2. `noderun export <workflow-id-or-name> -o flows.json` —
    `nodestore.ExportNodeRED`. Pairs with import for verification and
@@ -75,8 +76,10 @@ import/export CLI, a safe backup command, and written runbooks.
 4. Docs — create `docs/` in the noderun repo:
    - `docs/migrating-from-nodered.md` — export from Node-RED → editor
      paste import (exists today) or `noderun import` → known deltas:
-     listener/auth model (link Task 01 outcome), FileRoot confinement
-     (link Task 04), missing contrib types (link Task 02), globals
+     listener/auth model (flow endpoints are public by default since the
+     task-01 implementation shipped 2027-01-01 — explain per-node auth),
+     FileRoot confinement (link Task 04), contrib compatibility types
+     (registered by default since 2027-01-01; mysql is legacy), globals
      handling. Mine `kuikie.com/noderun/docs/migration/` —
      `compatibility-matrix.md`, `globals.md`, `credentials.md` — for the
      checklist items, adapted to single-admin appliance reality.

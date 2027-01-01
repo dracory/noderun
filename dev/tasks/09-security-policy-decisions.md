@@ -35,9 +35,10 @@ Options:
   (`NODERUN_TRUST_PROXY=true` already exists) vs direct-remote mode,
   each with its own rule.
 
-Interaction with task 01: once flow endpoints serve publicly, plaintext
-exposure covers flow traffic too, not just the admin login — option (b)
-becomes more disruptive and option (c) more attractive.
+Interaction with completed task 01: flow endpoints now serve publicly
+(shipped 2027-01-01), so plaintext exposure already covers flow traffic,
+not just the admin login — option (b) is disruptive to deployed flows
+and option (c) is the more realistic shape.
 
 Implementation if (b) or (c): startup validation comparing listen host,
 TLS config, and override flags; README reverse-proxy contract section;
@@ -76,12 +77,13 @@ HTTP-trigger messages copy request headers and cookies into workflow
 data. Downstream nodes can accidentally forward the reusable admin
 session cookie.
 
-Interaction with task 01 (important): today endpoints sit behind admin
-auth, so **every** flow-endpoint request carries the admin session —
-exposure is maximal. After task 01, most flow traffic is anonymous and
-exposure shrinks, but a logged-in admin opening their own flow endpoint
-in the browser still leaks the cookie into workflow data. Task 01
-reduces but does not eliminate this finding.
+Interaction with completed task 01 (important): endpoints are now public
+(shipped 2027-01-01), so most flow traffic is anonymous and the exposure
+has already shrunk from its maximal pre-01 state (when every endpoint
+request was admin-authenticated). What remains: a logged-in admin
+opening their own flow endpoint in the browser still leaks the session
+cookie into workflow data, because the browser attaches it automatically.
+The redaction decision below is exactly about that residual case.
 
 Options:
 - **a. Treat workflows as fully trusted**; document the behavior
@@ -117,10 +119,10 @@ Options:
 - **c. Keep the tradeoff**; document required reverse-proxy protection
   (nginx/caddy/Cloudflare timeouts) as the supported answer.
 
-Note: Decision 4 becomes more important after task 01 — public endpoints
-are internet-facing without admin auth as a filter, so *something*
-should answer slowloris even if the answer is "document the proxy
-requirement" (option c).
+Note: Decision 4 is no longer hypothetical — public endpoints shipped
+with task 01 (2027-01-01) and are internet-facing without admin auth as
+a filter, so *something* should answer slowloris even if the answer is
+"document the proxy requirement" (option c).
 
 ---
 

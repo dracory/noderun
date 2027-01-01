@@ -1,6 +1,9 @@
 # Task 05 — Credential keyring rotation support (CLI + config)
 
-Status: proposed (revised 2026-01-01 after nodestore source verification)
+Status: proposed (revised 2026-01-01 after nodestore source verification;
+re-verified 2027-01-01 at the current pin — `credential_maintenance.go`,
+`credential_cipher.go`, `credential_passphrase.go` all present in
+nodestore v0.37.0)
 Priority: P1 — security hardening; most primitives already exist in nodestore
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01)
 
