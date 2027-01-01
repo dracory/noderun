@@ -290,6 +290,26 @@ func TestNewFromEnvHTTPReadTimeout(t *testing.T) {
 	}
 }
 
+func TestNewFromEnvRejectsMalformedHTTPReadTimeout(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_HTTP_READ_TIMEOUT_SECONDS, "2m")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), KEY_HTTP_READ_TIMEOUT_SECONDS) {
+		t.Fatalf("NewFromEnv error = %v, want HTTP read timeout validation", err)
+	}
+}
+
+func TestNewFromEnvAllowsZeroHTTPReadTimeout(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_HTTP_READ_TIMEOUT_SECONDS, "0")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GetHTTPReadTimeoutSeconds() != 0 {
+		t.Fatalf("HTTP read timeout = %d, want explicit zero", cfg.GetHTTPReadTimeoutSeconds())
+	}
+}
+
 func TestNewFromEnvRejectsNegativeHTTPReadTimeout(t *testing.T) {
 	clearConfigEnv(t)
 	t.Setenv(KEY_HTTP_READ_TIMEOUT_SECONDS, "-1")

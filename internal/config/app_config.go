@@ -24,6 +24,15 @@ func appConfig(env *envValidator) appSettings {
 	port := env.GetStringOrDefault(KEY_APP_PORT, "8080")
 	tlsCertFile := env.GetString(KEY_TLS_CERT_FILE)
 	url := env.GetStringOrDefault(KEY_APP_URL, defaultAppURL(host, port, tlsCertFile != ""))
+	httpReadTimeoutSeconds := 30
+	if raw := strings.TrimSpace(env.GetString(KEY_HTTP_READ_TIMEOUT_SECONDS)); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			env.Add(fmt.Errorf("%s must be an integer number of seconds: %w", KEY_HTTP_READ_TIMEOUT_SECONDS, err))
+		} else {
+			httpReadTimeoutSeconds = parsed
+		}
+	}
 
 	return appSettings{
 		name:                   env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
@@ -39,7 +48,7 @@ func appConfig(env *envValidator) appSettings {
 		tlsCertFile:            tlsCertFile,
 		tlsKeyFile:             env.GetString(KEY_TLS_KEY_FILE),
 		trustProxy:             env.GetBool(KEY_TRUST_PROXY),
-		httpReadTimeoutSeconds: env.GetIntOrDefault(KEY_HTTP_READ_TIMEOUT_SECONDS, 30),
+		httpReadTimeoutSeconds: httpReadTimeoutSeconds,
 	}
 }
 
