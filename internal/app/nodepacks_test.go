@@ -135,6 +135,52 @@ func TestImportedWholeFeedReachesDownstreamNode(t *testing.T) {
 	}
 }
 
+func TestImportedSubflowSharedMySQLReferenceSurvivesExpansion(t *testing.T) {
+	flowJSON := `[
+		{"id":"tab1","type":"tab","label":"Main"},
+		{"id":"cfgShared","type":"MySQLdatabase","host":"db.example.com","port":"3306","db":"app"},
+		{"id":"defShared","type":"subflow","name":"Query","in":[],"out":[],"env":[]},
+		{"id":"queryInner","type":"mysql","z":"defShared","mydb":"cfgShared","wires":[[]]},
+		{"id":"inst","type":"subflow:defShared","z":"tab1","wires":[[]]}
+	]`
+	workflow, err := nodestore.ImportNodeRED([]byte(flowJSON))
+	if err != nil {
+		t.Fatalf("ImportNodeRED failed: %v", err)
+	}
+
+	configID := ""
+	for _, node := range workflow.GetNodes() {
+		if node.GetType() == "MySQLdatabase" {
+			configID = node.GetID()
+		}
+	}
+	if configID == "" || configID == "cfgShared" {
+		t.Fatalf("shared config was not imported with a reminted id: %q", configID)
+	}
+
+	if err := noderunner.ExpandComponents(workflow, false); err != nil {
+		t.Fatalf("ExpandComponents failed: %v", err)
+	}
+	var query nodestore.NodeInterface
+	for _, node := range workflow.GetNodes() {
+		if node.GetType() == "mysql" {
+			query = node
+		}
+		if node.GetType() == "MySQLdatabase" && node.GetID() != configID {
+			t.Fatalf("shared config id changed during expansion: %q want %q", node.GetID(), configID)
+		}
+	}
+	if query == nil {
+		t.Fatal("expanded workflow missing mysql query node")
+	}
+	if !strings.Contains(query.GetID(), "/") {
+		t.Fatalf("mysql query was not expanded inside the component namespace: %q", query.GetID())
+	}
+	if got := query.GetData()["mydb"]; got != configID {
+		t.Fatalf("expanded mysql mydb = %#v, want shared config id %q", got, configID)
+	}
+}
+
 func TestNodeTypeAPIIncludesContribTypes(t *testing.T) {
 	application, err := app.New(integrationConfig(t))
 	if err != nil {
