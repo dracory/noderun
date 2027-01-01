@@ -9,6 +9,7 @@ import (
 
 	"github.com/dracory/noderun/internal/config"
 
+	"github.com/dracory/nodebase"
 	_ "modernc.org/sqlite"
 )
 
@@ -144,6 +145,34 @@ func TestNew_SetsNeatDatabase(t *testing.T) {
 
 	if a.GetNeatDatabase() == nil {
 		t.Fatal("expected neat database to be non-nil")
+	}
+}
+
+func TestNewSeedsGlobalBaseURL(t *testing.T) {
+	cfg := newTestConfig(t)
+
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	engine := a.GetWorkflowEngine()
+	if engine == nil {
+		t.Fatal("expected workflow engine to be non-nil")
+	}
+	if engine.ContextStore == nil {
+		t.Fatal("expected nodeadmin to install the persistent context store before seeding")
+	}
+	value, ok, err := engine.ResolvedContextStore().GetContext(nodebase.ContextScopeGlobal, "", "base_url")
+	if err != nil {
+		t.Fatalf("read global base_url: %v", err)
+	}
+	if !ok {
+		t.Fatal("global base_url was not seeded")
+	}
+	if value != cfg.GetAppUrl() {
+		t.Fatalf("expected global base_url %q, got %#v", cfg.GetAppUrl(), value)
 	}
 }
 

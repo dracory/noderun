@@ -1,7 +1,8 @@
 # Task 03 — Set `global.base_url` engine context from `APP_URL`
 
-Status: proposed (re-verified 2027-01-01 at the current pin:
-`ResolvedContextStore` present in noderunner v0.37.0 — analysis stands)
+Status: implemented 2027-01-01 in <https://github.com/dracory/noderun/pull/13>
+(pending merge); re-verified at the current pin (`ResolvedContextStore` present
+in noderunner v0.37.0 — analysis stands)
 Priority: P1 — small change, unblocks imported flows that build absolute URLs
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01)
 
@@ -30,13 +31,34 @@ relative-or-broken URLs — a silent failure that's hard to debug.
 On startup, NodeRun seeds the workflow engine's global context with the
 canonical external base URL so flows can rely on `base_url`.
 
+## Implementation plan
+
+1. Configure the engine's persistent entity context store before
+   `nodeadmin.New`, then seed `global.base_url` before nodeadmin starts
+   `ResumeDeployed`; nodeadmin preserves an already configured store.
+2. Log and continue if store configuration or the context write fails so
+   context persistence cannot prevent the otherwise healthy application from
+   starting.
+3. Add a regression test that constructs the app with the standard SQLite
+   test config and reads `base_url` through `engine.ResolvedContextStore()`.
+4. Add a restart integration test proving a deployed function node's On Start
+   script observes the changed `APP_URL`.
+5. Confirm the derived `APP_URL` rewrite for listener port `0` still happens
+   before `app.New`, documenting the ordering and multi-instance overwrite
+   semantics near the seeding code.
+6. Run focused app tests, then the repository's formatting, vet, test, lint,
+   and build checks before opening the PR.
+
 ## Work items
 
-1. In `internal/app/app_implementation.go` `New()`, after the engine and
-   admin are constructed (mirroring the prototype's ordering — after
-   `nodeadmin.New` so the engine/context store is fully initialized), call:
+1. In `internal/app/app_implementation.go` `New()`, after the engine is
+   constructed but before `nodeadmin.New` can resume deployed workflows,
+   configure the persistent context store and seed the value:
 
    ```go
+   if err := engine.ConfigureEntityContextStore(nodeStore); err != nil {
+       logger.Warn("failed to configure persistent context store", "error", err)
+   }
    if err := engine.ResolvedContextStore().SetContext(
        nodebase.ContextScopeGlobal, "", "base_url",
        cfg.GetAppUrl(),
@@ -52,10 +74,15 @@ canonical external base URL so flows can rely on `base_url`.
    - `nodebase.ContextScopeGlobal = "global"` (`context_store.go` line 16).
    - **Ordering is load-bearing, not incidental**: nodeadmin.New
      configures the persistent entity context store on the engine only
-     when `engine.ContextStore == nil`. Calling `SetContext` BEFORE
-     `nodeadmin.New` writes into the lazily-created *memory* fallback
-     store, which nodeadmin then replaces — the value is silently lost.
-     Must run after `nodeadmin.New` returns.
+     when `engine.ContextStore == nil`. Calling `SetContext` before
+     `nodeadmin.New` without configuring the store first writes into the
+     lazily-created *memory* fallback store, which nodeadmin then replaces —
+     the value is silently lost. Conversely, waiting until after
+     `nodeadmin.New` races its `ResumeDeployed` goroutine, whose On Start
+     scripts can read context before seeding. The implementation therefore
+     calls `ConfigureEntityContextStore` explicitly before `nodeadmin.New`;
+     nodeadmin preserves the configured store and resume starts only after
+     the seed write.
    - The entity store persists context to the DB
      (`EntityContextStore.SetContext` → `ContextValueSet`), so the value
      survives restarts and is shared by all runners on the same database —
@@ -72,10 +99,12 @@ canonical external base URL so flows can rely on `base_url`.
    same canonical APP_URL (last-writer-wins otherwise)". NodeRun is
    effectively single-instance per data dir, but document the caveat in
    code comment or README.
-4. Add a regression test: boot `app.New` with a test config, read
+4. Add regression tests: boot `app.New` with a test config, read
    `engine.ResolvedContextStore()` global `base_url`, assert it equals
-   `cfg.GetAppUrl()`. Check existing `internal/app/*_test.go` patterns for
-   how config/db are faked.
+   `cfg.GetAppUrl()`; then restart with a deployed function node whose On
+   Start script records the URL and assert it observes the changed
+   `APP_URL`. Check existing `internal/app/*_test.go` patterns for how
+   config/db are faked.
 
 ## Acceptance criteria
 

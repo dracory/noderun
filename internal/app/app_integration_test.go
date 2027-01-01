@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dracory/nodebase"
 	"github.com/dracory/noderun/internal/app"
 	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
@@ -47,6 +48,17 @@ func hookWorkflow() nodestore.WorkflowInterface {
 	wf.AddNode(nodestore.NewNode("response", "httpResponse").SetData(map[string]any{}))
 	wf.AddEdge(nodestore.NewEdge("edge-1", "trigger", "template"))
 	wf.AddEdge(nodestore.NewEdge("edge-2", "template", "response"))
+	return wf
+}
+
+func startupURLWorkflow() nodestore.WorkflowInterface {
+	wf := nodestore.NewWorkflow("startup url observer")
+	wf.AddNode(nodestore.NewNode("observe-url", "function").SetData(map[string]any{
+		"func": "return msg;",
+		"initialize": `var url = global.get('base_url');
+if (!url) { throw new Error('base_url missing'); }
+global.set('startup_base_url', url);`,
+	}))
 	return wf
 }
 
@@ -165,4 +177,53 @@ func TestMainListenerFlowSurvivesApplicationRestart(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("restarted app did not resume deployed workflow: %v", lastErr)
+}
+
+func TestBaseURLIsAvailableToOnStartAfterRestart(t *testing.T) {
+	cfg := integrationConfig(t)
+	cfg.SetAppUrl("http://first.example.com")
+	first, err := app.New(cfg)
+	if err != nil {
+		t.Fatalf("first app.New failed: %v", err)
+	}
+
+	ctx := context.Background()
+	wf := startupURLWorkflow()
+	if err := first.GetNodeStore().WorkflowCreate(ctx, wf); err != nil {
+		t.Fatalf("WorkflowCreate failed: %v", err)
+	}
+	if _, err := first.GetWorkflowEngine().DeployWorkflow(ctx, wf, nodestore.NewMessage()); err != nil {
+		t.Fatalf("DeployWorkflow failed: %v", err)
+	}
+	wf.SetDeployed(true)
+	if err := first.GetNodeStore().WorkflowUpdate(ctx, wf); err != nil {
+		t.Fatalf("WorkflowUpdate failed: %v", err)
+	}
+	if err := first.ShutdownWorkflows(ctx); err != nil {
+		t.Fatalf("ShutdownWorkflows failed: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("first Close failed: %v", err)
+	}
+
+	cfg.SetAppUrl("http://second.example.com")
+	second, err := app.New(cfg)
+	if err != nil {
+		t.Fatalf("second app.New failed: %v", err)
+	}
+	defer func() { _ = second.Close() }()
+
+	store := second.GetWorkflowEngine().ResolvedContextStore()
+	deadline := time.Now().Add(5 * time.Second)
+	var value interface{}
+	var ok bool
+	var readErr error
+	for time.Now().Before(deadline) {
+		value, ok, readErr = store.GetContext(nodebase.ContextScopeGlobal, "", "startup_base_url")
+		if readErr == nil && ok && value == cfg.GetAppUrl() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("On Start did not observe restarted APP_URL: value=%#v ok=%v err=%v", value, ok, readErr)
 }
