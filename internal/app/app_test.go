@@ -26,6 +26,7 @@ func newTestConfig(t *testing.T) config.ConfigInterface {
 	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
 	t.Setenv("NODERUN_ADMIN_PASSWORD", "")
 	t.Setenv("NODERUN_ADMIN_PASSWORD_HASH", "$2a$10$RRomtrADL7RWv6Hb.ZK/FOXqRLy4sH1ju85mvfHUFJcwZ9I.fkRjq")
+	t.Setenv("NODERUN_CREDENTIALS_KEY", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", fmt.Sprintf("file:noderun_test_%d?mode=memory&cache=shared", time.Now().UnixNano()))
 	cfg, err := config.NewFromEnv()
@@ -35,7 +36,7 @@ func newTestConfig(t *testing.T) config.ConfigInterface {
 	return cfg
 }
 
-func TestMigrationUsesLocalDataDirOnlyForFileBackedSQLite(t *testing.T) {
+func TestSQLiteLikeFilePathOnlyForFileBackedSQLite(t *testing.T) {
 	newConfig := func(driver, database string) config.ConfigInterface {
 		t.Helper()
 		t.Setenv("NODERUN_DATA_DIR", t.TempDir())
@@ -52,13 +53,17 @@ func TestMigrationUsesLocalDataDirOnlyForFileBackedSQLite(t *testing.T) {
 	}
 
 	t.Run("sqlite file", func(t *testing.T) {
-		if !migrationUsesLocalDataDir(newConfig("sqlite", filepath.Join(t.TempDir(), "noderun.db"))) {
-			t.Fatal("file-backed SQLite migration does not use the data directory")
+		cfg := newConfig("sqlite", filepath.Join(t.TempDir(), "noderun.db"))
+		conn := cfg.GetDatabaseConnectionByName(cfg.GetDatabaseDefaultConnection())
+		if sqliteLikeFilePath(conn) == "" {
+			t.Fatal("file-backed SQLite database path was not detected")
 		}
 	})
 	t.Run("server database", func(t *testing.T) {
-		if migrationUsesLocalDataDir(newConfig("mysql", "noderun")) {
-			t.Fatal("server database migration uses the service data directory")
+		cfg := newConfig("mysql", "noderun")
+		conn := cfg.GetDatabaseConnectionByName(cfg.GetDatabaseDefaultConnection())
+		if sqliteLikeFilePath(conn) != "" {
+			t.Fatal("server database produced a local file path")
 		}
 	})
 }
@@ -399,6 +404,7 @@ func TestTablePrefixNamesEntityTables(t *testing.T) {
 	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
 	t.Setenv("NODERUN_ADMIN_PASSWORD", "")
 	t.Setenv("NODERUN_ADMIN_PASSWORD_HASH", "$2a$10$RRomtrADL7RWv6Hb.ZK/FOXqRLy4sH1ju85mvfHUFJcwZ9I.fkRjq")
+	t.Setenv("NODERUN_CREDENTIALS_KEY", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", ":memory:")
 	t.Setenv("DB_PREFIX", "tenant_")

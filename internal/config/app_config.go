@@ -61,15 +61,17 @@ func appConfig(env *envValidator) appSettings {
 		}
 	}
 	return appSettings{
-		name:                     env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
-		url:                      url,
-		host:                     host,
-		port:                     port,
-		env:                      env.GetStringOrDefault(KEY_APP_ENVIRONMENT, APP_ENVIRONMENT_LOCAL),
-		debug:                    env.GetBool(KEY_APP_DEBUG),
-		dataDir:                  dataDir,
-		credentialsKey:           secretString(KEY_CREDENTIALS_KEY),
-		credentialsKeyring:       secretString(KEY_CREDENTIALS_KEYRING),
+		name:               env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
+		url:                url,
+		host:               host,
+		port:               port,
+		env:                env.GetStringOrDefault(KEY_APP_ENVIRONMENT, APP_ENVIRONMENT_LOCAL),
+		debug:              env.GetBool(KEY_APP_DEBUG),
+		dataDir:            dataDir,
+		credentialsKey:     secretString(KEY_CREDENTIALS_KEY),
+		credentialsKeyring: secretString(KEY_CREDENTIALS_KEYRING),
+		// Deliberate legacy detection only: app.New rejects this removed setting
+		// with a migration error. Remove together with the reset-password shim.
 		adminPassword:            secretString(KEY_ADMIN_PASSWORD),
 		adminPasswdHash:          env.GetString(KEY_ADMIN_PASSWORD_HASH),
 		tlsCertFile:              tlsCertFile,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -54,6 +55,69 @@ func TestHashPasswordCommandReadsPipedPassword(t *testing.T) {
 	hash := bytes.TrimSpace(stdout.Bytes())
 	if err := bcrypt.CompareHashAndPassword(hash, []byte("new-test-password")); err != nil {
 		t.Fatalf("output is not a bcrypt hash for the password: %v", err)
+	}
+}
+
+func TestGenerateKeyCommandOutputsDecodableHexKey(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"generate-key"}, nil, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr %s", code, stderr.String())
+	}
+	keyText := strings.TrimSpace(stdout.String())
+	if len(keyText) != 64 {
+		t.Fatalf("key length = %d, want 64 hex characters", len(keyText))
+	}
+	key, err := hex.DecodeString(keyText)
+	if err != nil {
+		t.Fatalf("output is not hex: %v", err)
+	}
+	if len(key) != 32 {
+		t.Fatalf("decoded key length = %d, want 32", len(key))
+	}
+	var second bytes.Buffer
+	if code := runCLI([]string{"generate-key"}, nil, &second, &stderr); code != 0 {
+		t.Fatalf("second exit code = %d", code)
+	}
+	if strings.TrimSpace(second.String()) == keyText {
+		t.Fatal("generate-key repeated the same key")
+	}
+}
+
+func TestConfigurationRequiredHandlerServesOnlyProvisioningInstructions(t *testing.T) {
+	key := strings.Repeat("a", 64)
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/any/path", nil)
+	configurationRequiredHandler(key).ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", recorder.Code)
+	}
+	body := recorder.Body.String()
+	for _, want := range []string{
+		"NodeRun is not configured",
+		config.KEY_CREDENTIALS_KEY + "=" + key,
+		"never written to disk",
+		"unrecoverable",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("configuration page missing %q: %q", want, body)
+		}
+	}
+}
+
+func TestConfigurationRequiredBannerContainsCopyPasteableKeyLine(t *testing.T) {
+	key := strings.Repeat("b", 64)
+	var output bytes.Buffer
+	printConfigurationRequiredBanner(&output, key, "http://127.0.0.1:8080")
+	for _, want := range []string{
+		"NodeRun is not configured",
+		config.KEY_CREDENTIALS_KEY + "=" + key,
+		"generated in memory for this boot only",
+		"unrecoverable",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("banner missing %q: %q", want, output.String())
+		}
 	}
 }
 

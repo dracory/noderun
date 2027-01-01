@@ -48,11 +48,6 @@ func MigrateDatabase(cfg config.ConfigInterface) error {
 	if cfg == nil {
 		return errors.New("cfg is nil")
 	}
-	if migrationUsesLocalDataDir(cfg) {
-		if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
-			return fmt.Errorf("create data directory: %w", err)
-		}
-	}
 	neatDB, err := databaseOpen(cfg)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
@@ -78,11 +73,6 @@ func MigrateDatabase(cfg config.ConfigInterface) error {
 		return fmt.Errorf("run database migrations: %w", err)
 	}
 	return nil
-}
-
-func migrationUsesLocalDataDir(cfg config.ConfigInterface) bool {
-	conn := cfg.GetDatabaseConnectionByName(cfg.GetDatabaseDefaultConnection())
-	return conn != nil && conn.GetDriver() == "sqlite" && conn.GetDatabase() != ":memory:"
 }
 
 func entityStoreError(err error) error {
@@ -119,15 +109,21 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
-		return nil, fmt.Errorf("create data directory: %w", err)
-	}
-
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
 	credentialKeyring, err := parseCredentialKeyring(cfg)
 	if err != nil {
 		return nil, err
+	}
+	credentialKey, err := ResolveCredentialKey(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if credentialKey.ConfigurationRequired {
+		return nil, ErrCredentialConfigurationRequired
+	}
+	if credentialKey.Source == secrets.CredentialKeySourceLegacyFile {
+		logger.Warn("legacy credentials.key file is deprecated; copy its contents into NODERUN_CREDENTIALS_KEY in your environment or .env, restart once, verify credentials decrypt, then delete the file", "path", credentialKey.LegacyPath)
 	}
 
 	neatDB, err := databaseOpen(cfg)
@@ -140,12 +136,7 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 		return nil, fmt.Errorf("database handle: %w", err)
 	}
 
-	key, err := secrets.CredentialKey(cfg.GetDataDir(), cfg.GetCredentialsKey())
-	if err != nil {
-		_ = neatDB.Close()
-		return nil, err
-	}
-	cipher, err := newCredentialCipher(key, credentialKeyring)
+	cipher, err := newCredentialCipher(credentialKey.Key, credentialKeyring)
 	if err != nil {
 		_ = neatDB.Close()
 		return nil, fmt.Errorf("credential cipher: %w", err)
