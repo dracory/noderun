@@ -1,12 +1,11 @@
 # Task 01 — Public flow endpoint surface for `listener:"main"` nodes
 
 Status: implemented 2027-01-01. Nodeadmin's public endpoint seam is merged
-and released as `v0.34.1`; the remaining auth-challenge hardening is split
-across nodebase, noderunner, and NodeRun PRs pending merge/release:
-<https://github.com/dracory/nodebase/pull/1>,
-<https://github.com/dracory/noderunner/pull/6>, and
-<https://github.com/dracory/noderun/pull/11>. Revised 2026-01-01 after
-source re-verification; re-verified 2027-01-01 against the bumped pins.
+and released as `v0.34.1`; the auth-challenge hardening is merged and
+released as nodebase `v0.34.0` and noderunner `v0.34.1`. The remaining
+integration PR is <https://github.com/dracory/noderun/pull/11>. Revised
+2026-01-01 after source re-verification; re-verified 2027-01-01 against
+the final released dependencies.
 Priority: P0 — blocks real webhook/API use cases
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01);
 revised after re-reading `nodeadmin`/`noderunner` internals.
@@ -148,7 +147,8 @@ before `/*` in the rtr router and the endpoint router already rejects
    credentials; flows needing custom auth implement it in-flow. Note the
    rate-limiting gap (public endpoints currently have none — future work,
    reverse-proxy guidance for now).
-4. Use the released `nodeadmin v0.34.1` dependency.
+4. Use the released `nodeadmin v0.34.1`, nodebase `v0.34.0`, and
+   noderunner `v0.34.1` dependencies.
 5. In `nodebase`, add the optional structural
    `HTTPAuthChallengeAllowed(*http.Request) bool` host seam. Absent means
    preserve the historical always-challenge behavior.
