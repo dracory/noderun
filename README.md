@@ -61,6 +61,12 @@ Open <http://127.0.0.1:8080> and log in with the password used to generate the h
 
 The editor loads Vue, Bootstrap, and the flow editor from public CDNs. The browser therefore needs internet access even though NodeRun itself is self-contained.
 
+## Node packs
+
+NodeRun enables the nodebase `builtin` pack and the Node-RED migration-oriented `contrib` pack by default. The contrib compatibility types are `digest`, `feedparse`, `mysql` plus its `MySQLdatabase` configuration node, and `sqlstring-format`. The `mysql` node is legacy compatibility for imported Node-RED flows; prefer the builtin `db` node for new flows.
+
+Node packs are compile-time Go package imports, not runtime-selectable configuration. Specialized nodebase packs such as document extraction and PDF processing are not enabled by default.
+
 ## Flow HTTP endpoints
 
 `httpTrigger` and `submitIn` nodes configured with `listener: "main"` serve on NodeRun's root HTTP surface. They are public by default, matching Node-RED's `http-in` model: deploying a flow at `/hello` makes `GET /hello` callable without an admin session. Treat deployment as a security-sensitive operation and do not expose NodeRun directly to an untrusted network unless every deployed flow is intended to be reachable. Upgrading also changes already-deployed `listener: "main"` endpoints from their previous accidental admin-only behavior to public access, so audit existing flows before upgrading.

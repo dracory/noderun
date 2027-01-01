@@ -1,7 +1,6 @@
 # Task 02 — Register `nodebase/contrib` node packs (and make packs configurable)
 
-Status: proposed (re-verified 2027-01-01 at the bumped pin: `contrib`
-exists in nodebase v0.32.1 — analysis stands)
+Status: in progress (re-verified 2027-01-01 against nodebase v0.34.0)
 Priority: P1 — quick win, real missing functionality
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01)
 
@@ -35,6 +34,45 @@ extra in this binary.
 
 All node types needed for Node-RED compatibility are registered in the
 NodeRun binary, with a supported way to opt packs in/out.
+
+## Implementation plan
+
+Verified against nodebase v0.34.0 on 2027-01-01:
+
+1. Register the product binary's default packs explicitly in
+   `internal/app/nodepacks.go` with blank imports for
+   `github.com/dracory/nodebase/builtin` and
+   `github.com/dracory/nodebase/contrib`. Keeping `builtin` explicit is
+   intentional even though nodeadmin currently imports it transitively:
+   NodeRun is the deployable product and must not depend on an indirect
+   implementation detail for its node palette.
+2. Limit the new default surface to `contrib`. nodebase v0.34.0 has two
+   additional opt-in aggregate packs, `docs` (`docToText`) and `pdfs`
+   (the PDF node family), but both are intentionally outside `builtin`
+   because of specialized dependency weight. They are not Node-RED
+   migration compatibility requirements and remain opt-in rather than
+   default-on.
+3. Do not add a runtime `NODERUN_NODE_PACKS` setting. nodebase
+   registration is package `init()` based; once a package is imported its
+   registrations are unconditional. The registry API can register types,
+   but it does not provide selective pack activation or unregistration
+   for an already-imported aggregate. A runtime comma-separated setting
+   would therefore be fake configurability unless nodebase introduces a
+   real pack-registration API or NodeRun adopts build-tag variants.
+4. Add regression tests in `internal/app` asserting the exact contrib
+   type IDs are registered: `digest`, `feedparse`, `mysql`,
+   `MySQLdatabase`, and `sqlstring-format`. Add a deploy-level workflow
+   test using `digest`, which is the contrib node that can be deployed
+   without external network services or credentials.
+5. Update the README node-pack notes to state that builtin and contrib
+   are enabled by default, list the contrib compatibility types, describe
+   mysql as legacy migration compatibility, and point users needing
+   document/PDF packs at future explicit product decisions rather than
+   implying they are active.
+6. Validate with gofmt, `go test ./...`, `go test -race ./...`,
+   `go vet ./...`, `go build ./...`, and the binary build command from
+   the repository blueprint. If practical, also verify the editor's node
+   metadata endpoint exposes the contrib types.
 
 ## Work items
 
