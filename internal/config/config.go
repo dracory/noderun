@@ -69,7 +69,11 @@ type AppConfigInterface interface {
 	GetTLSCertFile() string
 	GetTLSKeyFile() string
 	GetTrustProxy() bool
+	GetAllowInsecureHTTP() bool
+	GetSecureCookies() string
+	GetExposeAdminSessionCookie() bool
 	GetHTTPReadTimeoutSeconds() int
+	GetHTTPWriteTimeoutSeconds() int
 	GetFileRoot() string
 	GetFileRootUnrestricted() bool
 	GetAllowExec() bool
@@ -120,19 +124,23 @@ type configImplementation struct {
 	appUrl   string
 	appDebug bool
 
-	dataDir                string
-	credentialsKey         string
-	credentialsKeyring     string
-	adminPassword          string
-	adminPasswdHash        string
-	tlsCertFile            string
-	tlsKeyFile             string
-	trustProxy             bool
-	httpReadTimeoutSeconds int
-	fileRoot               string
-	fileRootUnrestricted   bool
-	allowExec              bool
-	maxSteps               int
+	dataDir                  string
+	credentialsKey           string
+	credentialsKeyring       string
+	adminPassword            string
+	adminPasswdHash          string
+	tlsCertFile              string
+	tlsKeyFile               string
+	trustProxy               bool
+	allowInsecureHTTP        bool
+	secureCookies            string
+	exposeAdminSessionCookie bool
+	httpReadTimeoutSeconds   int
+	httpWriteTimeoutSeconds  int
+	fileRoot                 string
+	fileRootUnrestricted     bool
+	allowExec                bool
+	maxSteps                 int
 
 	databaseConnections map[string]DatabaseConnectionConfigInterface
 }
@@ -197,7 +205,11 @@ func (c *configImplementation) setAppConfig(s appSettings) {
 	c.tlsCertFile = s.tlsCertFile
 	c.tlsKeyFile = s.tlsKeyFile
 	c.trustProxy = s.trustProxy
+	c.allowInsecureHTTP = s.allowInsecureHTTP
+	c.secureCookies = s.secureCookies
+	c.exposeAdminSessionCookie = s.exposeAdminSessionCookie
 	c.httpReadTimeoutSeconds = s.httpReadTimeoutSeconds
+	c.httpWriteTimeoutSeconds = s.httpWriteTimeoutSeconds
 	c.fileRoot = s.fileRoot
 	c.fileRootUnrestricted = s.fileRootUnrestricted
 	c.allowExec = s.allowExec
@@ -267,9 +279,28 @@ func (c *configImplementation) GetTLSKeyFile() string { return c.tlsKeyFile }
 // GetTrustProxy reports whether sanitized proxy forwarding headers are trusted.
 func (c *configImplementation) GetTrustProxy() bool { return c.trustProxy }
 
+// GetAllowInsecureHTTP reports whether credential authentication is allowed on
+// plaintext non-loopback HTTP transports as an explicit dangerous compatibility override.
+func (c *configImplementation) GetAllowInsecureHTTP() bool { return c.allowInsecureHTTP }
+
+// GetSecureCookies returns the explicit secure-cookie override: empty means
+// automatic, otherwise the canonical string true or false.
+func (c *configImplementation) GetSecureCookies() string { return c.secureCookies }
+
+// GetExposeAdminSessionCookie reports whether workflows may receive NodeRun's
+// own authenticated admin session cookie as message data.
+func (c *configImplementation) GetExposeAdminSessionCookie() bool {
+	return c.exposeAdminSessionCookie
+}
+
 // GetHTTPReadTimeoutSeconds returns the whole-request read deadline in seconds.
 func (c *configImplementation) GetHTTPReadTimeoutSeconds() int {
 	return c.httpReadTimeoutSeconds
+}
+
+// GetHTTPWriteTimeoutSeconds returns the response write deadline in seconds.
+func (c *configImplementation) GetHTTPWriteTimeoutSeconds() int {
+	return c.httpWriteTimeoutSeconds
 }
 
 // GetFileRoot returns the configured filesystem root for flow file nodes.

@@ -348,6 +348,7 @@ func useBoundPortInDerivedURL(cfg config.ConfigInterface, listener net.Listener)
 
 func newHTTPServer(cfg config.ConfigInterface, handler http.Handler, tlsConfig *tls.Config) *http.Server {
 	readTimeout := time.Duration(cfg.GetHTTPReadTimeoutSeconds()) * time.Second
+	writeTimeout := time.Duration(cfg.GetHTTPWriteTimeoutSeconds()) * time.Second
 	readHeaderTimeout := 5 * time.Second
 	if readTimeout > 0 && readTimeout < readHeaderTimeout {
 		readHeaderTimeout = readTimeout
@@ -356,6 +357,7 @@ func newHTTPServer(cfg config.ConfigInterface, handler http.Handler, tlsConfig *
 		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
 		TLSConfig:         tlsConfig,
 	}
 }
@@ -416,7 +418,14 @@ func runServer(overrides config.Overrides) error {
 
 	a.GetLogger().Info("noderun started", "version", config.Version, "url", cfg.GetAppUrl(), "listen", listener.Addr().String(), "tls", cfg.GetTLSCertFile() != "")
 	if cfg.GetTLSCertFile() == "" && !auth.IsLoopbackHost(cfg.GetAppHost()) {
-		a.GetLogger().Warn("plaintext HTTP on a non-loopback listener; use TLS or a TLS-terminating reverse proxy for remote access")
+		switch {
+		case cfg.GetAllowInsecureHTTP():
+			a.GetLogger().Warn("plaintext HTTP on a non-loopback listener with insecure credential authentication explicitly enabled; use only on a trusted network")
+		case cfg.GetTrustProxy():
+			a.GetLogger().Warn("plaintext HTTP on a non-loopback listener in trusted-proxy mode; ensure the proxy terminates TLS and strips or overwrites forwarding headers")
+		default:
+			a.GetLogger().Warn("plaintext HTTP on a non-loopback listener; direct remote admin login is refused, use TLS or a TLS-terminating reverse proxy for remote access")
+		}
 	}
 
 	select {

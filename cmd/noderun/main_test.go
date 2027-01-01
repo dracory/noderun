@@ -350,6 +350,31 @@ func TestProductionServerUsesConfiguredReadTimeout(t *testing.T) {
 	}
 }
 
+func TestProductionServerUsesConfiguredWriteTimeout(t *testing.T) {
+	t.Setenv(config.KEY_DATA_DIR, t.TempDir())
+	t.Setenv(config.KEY_HTTP_WRITE_TIMEOUT_SECONDS, "45")
+	cfg, err := config.NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newHTTPServer(cfg, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), nil)
+	if server.WriteTimeout != 45*time.Second {
+		t.Fatalf("WriteTimeout = %s, want 45s", server.WriteTimeout)
+	}
+}
+
+func TestProductionServerLeavesWriteTimeoutDisabledByDefault(t *testing.T) {
+	t.Setenv(config.KEY_DATA_DIR, t.TempDir())
+	cfg, err := config.NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newHTTPServer(cfg, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), nil)
+	if server.WriteTimeout != 0 {
+		t.Fatalf("WriteTimeout = %s, want disabled", server.WriteTimeout)
+	}
+}
+
 func TestProductionServerCapsHeaderTimeoutAtShortReadTimeout(t *testing.T) {
 	t.Setenv(config.KEY_DATA_DIR, t.TempDir())
 	t.Setenv(config.KEY_HTTP_READ_TIMEOUT_SECONDS, "1")

@@ -1,6 +1,6 @@
 # Task 09 — Security policy decisions: plaintext HTTP, secure cookies, session-cookie redaction, body deadlines
 
-Status: blocked on product decisions — decision matrix below
+Status: implemented on 2027-01-01; pending upstream and integration review
 Priority: P1 — security posture; interacts with tasks 01 and 08
 Source: migrated from `dev/remaining-work.md` (Devin Review audit,
 2026-12-31) on 2027-01-01; that file was retired into the tasks
@@ -40,9 +40,19 @@ Interaction with completed task 01: flow endpoints now serve publicly
 not just the admin login — option (b) is disruptive to deployed flows
 and option (c) is the more realistic shape.
 
-Implementation if (b) or (c): startup validation comparing listen host,
-TLS config, and override flags; README reverse-proxy contract section;
-tests for each refused/allowed combination.
+**Decision (2027-01-01): c — split policies.** Trusted reverse-proxy mode
+(`NODERUN_TRUST_PROXY=true`) remains supported for TLS-terminated plaintext
+backends. Direct remote plaintext admin password login is refused unless the
+explicit dangerous override `NODERUN_ALLOW_INSECURE_HTTP=true` is set; TLS and
+direct loopback remain allowed. Public flow endpoints are not startup-blocked:
+a container cannot know whether its published host port is loopback-only, so
+enforcement belongs at the credential-use boundary rather than in a startup
+bind-address check.
+
+Implementation: reuse the secure-transport classifier already used for Basic
+auth for login POSTs, add the explicit insecure override, improve startup
+warnings and the README reverse-proxy contract, and test refused/allowed direct,
+loopback, TLS, proxy, and override combinations.
 
 ## Decision 2 — Secure cookies behind TLS termination
 
@@ -67,6 +77,15 @@ Note: cookie `Secure` is currently derived from `APP_URL` scheme in
 `app.New` (`SecureCookies` option). Option (b) is cheap, orthogonal to
 Decision 1, and covers the common misconfiguration — recommend (b) plus
 the documentation part of (a).
+
+**Decision (2027-01-01): b plus the documentation part of a.** Add tri-state
+`NODERUN_SECURE_COOKIES`: unset keeps automatic secure-cookie derivation,
+`true` forces `Secure`, and `false` forces it off for controlled development
+or legacy plain-HTTP deployments. Operators should still prefer correct
+`APP_URL=https://...` and trusted-proxy configuration over the override.
+
+Implementation: config parsing/validation, auth-manager override plumbing,
+README operator guidance, and tests for unset/true/false behavior.
 
 ## Decision 3 — Workflow access to the administrator session cookie
 
@@ -95,10 +114,20 @@ Options:
 - **c. Opt-in compatibility switch** for flows that intentionally
   inspect cookies (can combine with b).
 
-Implementation if (b)/(c): upstream PR in `nodebase`/`nodeadmin` at the
-request→message conversion point; a `noderun`-side config to pass the
-cookie name; test that `msg` headers no longer carry the session cookie
-while other cookies pass through.
+**Decision (2027-01-01): b plus c.** Redact NodeRun's own authenticated
+session cookie from workflow messages by default, because the cookie name is
+precisely derivable and no legitimate flow needs a reusable admin credential.
+Add `NODERUN_EXPOSE_ADMIN_SESSION_COOKIE=true` as an explicit compatibility
+escape hatch for flows that intentionally inspect that cookie.
+
+Implementation: upstream `nodebase` redacts configured cookie names from
+`httpTrigger` request metadata (both flattened `req.headers`, raw header
+metadata, and `req.cookies`) while preserving other cookies. Upstream
+`noderunner` exposes an engine-level redacted-cookie-name seam through the
+optional host method consumed by `nodebase`. NodeRun wires the derived
+`auth.SessionCookieName(APP_URL)` unless the compatibility escape hatch is
+enabled. No `nodeadmin` change is needed because the conversion point is in
+`nodebase`.
 
 ## Decision 4 — HTTP body read deadlines
 
@@ -124,6 +153,17 @@ with task 01 (2027-01-01) and are internet-facing without admin auth as
 a filter, so *something* should answer slowloris even if the answer is
 "document the proxy requirement" (option c).
 
+**Decision (2027-01-01): a — configurable server timeouts with workflow-safe
+defaults.** Keep the existing 30-second whole-request read deadline (operator
+configurable, including disabled) and add a disabled-by-default write deadline.
+A finite write deadline can cancel legitimate long-polling flow responses, so
+operators must opt into it deliberately; reverse proxies remain recommended for
+internet-facing throttling and additional timeout layers.
+
+Implementation: `NODERUN_HTTP_WRITE_TIMEOUT_SECONDS`, validation, server
+plumbing, README documentation, and tests. The read-timeout half is already
+implemented as `NODERUN_HTTP_READ_TIMEOUT_SECONDS`.
+
 ---
 
 ## Also migrated: operational note (no decision needed)
@@ -135,6 +175,26 @@ replacement server. Already handled by: task 07 (backup command +
 makes key custody explicit). Optional small improvement retained:
 surface the same warning in the admin settings page — fold into task 07
 docs work or drop; do not weaken encryption-at-rest.
+
+## Implementation plan
+
+1. Record the four decisions in this file (done above, 2027-01-01).
+2. Land the upstream redaction seam:
+   - `nodebase`: optional host cookie-redaction seam plus `httpTrigger`
+     metadata filtering and regression tests.
+   - `noderunner`: engine configuration field and host method exposing the
+     redacted cookie names.
+3. Implement NodeRun policy in this repository:
+   - plaintext admin-login refusal with `NODERUN_ALLOW_INSECURE_HTTP`;
+   - tri-state `NODERUN_SECURE_COOKIES`;
+   - `NODERUN_EXPOSE_ADMIN_SESSION_COOKIE` compatibility escape hatch;
+   - `NODERUN_HTTP_WRITE_TIMEOUT_SECONDS` beside the existing read timeout;
+   - README/`.env.example` operator documentation.
+4. Bump NodeRun's upstream pseudo-version pins to commits containing the two
+   upstream seams, then run `go test ./...`, `go test -race ./...`, `go vet
+   ./...`, `golangci-lint run ./...`, and the release-shaped build.
+5. Open upstream PRs first and one NodeRun integration PR; leave all merges
+   and upstream release tagging to the owner.
 
 ## Acceptance criteria
 

@@ -40,10 +40,12 @@ const (
 
 // Options configures a Manager.
 type Options struct {
-	PasswordHash  string
-	SecureCookies bool
-	TrustProxy    bool
-	CookieName    string
+	PasswordHash            string
+	SecureCookies           bool
+	SecureCookiesConfigured bool
+	TrustProxy              bool
+	AllowInsecureHTTP       bool
+	CookieName              string
 }
 
 type session struct {
@@ -68,10 +70,12 @@ type Manager struct {
 
 	loginMu sync.Mutex
 
-	secureCookies  bool
-	trustProxy     bool
-	cookieName     string
-	formCookieName string
+	secureCookies           bool
+	secureCookiesConfigured bool
+	trustProxy              bool
+	allowInsecureHTTP       bool
+	cookieName              string
+	formCookieName          string
 
 	wsMu     sync.Mutex
 	websocks map[string]map[net.Conn]struct{}
@@ -92,14 +96,16 @@ func NewManager(opts Options) (*Manager, error) {
 		cookieName = sessionCookie
 	}
 	return &Manager{
-		passwordHash:   opts.PasswordHash,
-		sessions:       map[string]*session{},
-		attempts:       map[string]*loginAttempts{},
-		secureCookies:  opts.SecureCookies,
-		trustProxy:     opts.TrustProxy,
-		cookieName:     cookieName,
-		formCookieName: cookieName + "_form",
-		websocks:       map[string]map[net.Conn]struct{}{},
+		passwordHash:            opts.PasswordHash,
+		sessions:                map[string]*session{},
+		attempts:                map[string]*loginAttempts{},
+		secureCookies:           opts.SecureCookies,
+		secureCookiesConfigured: opts.SecureCookiesConfigured,
+		trustProxy:              opts.TrustProxy,
+		allowInsecureHTTP:       opts.AllowInsecureHTTP,
+		cookieName:              cookieName,
+		formCookieName:          cookieName + "_form",
+		websocks:                map[string]map[net.Conn]struct{}{},
 	}, nil
 }
 
@@ -239,6 +245,9 @@ func (m *Manager) SessionID(r *http.Request) string {
 }
 
 func (m *Manager) secureCookie(r *http.Request) bool {
+	if m.secureCookiesConfigured {
+		return m.secureCookies
+	}
 	if r.TLS != nil || m.secureCookies {
 		return true
 	}
@@ -398,6 +407,9 @@ func (m *Manager) AuthUserID(r *http.Request) string {
 // indistinguishable from a loopback client at the socket layer, so requests
 // that identify themselves as proxied are not treated as direct loopback.
 func (m *Manager) secureNodeCredentialTransport(r *http.Request) bool {
+	if m.allowInsecureHTTP {
+		return true
+	}
 	if m.trustProxy {
 		if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
 			return strings.EqualFold(proto, "https")
@@ -586,6 +598,10 @@ func (m *Manager) verifyLogin(ip, password string) (locked bool, ok bool) {
 
 // LoginHandler renders and processes the admin login form.
 func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
+	if !m.secureNodeCredentialTransport(r) {
+		http.Error(w, "admin login over plaintext remote HTTP is disabled; use TLS, a trusted HTTPS reverse proxy, loopback, or set NODERUN_ALLOW_INSECURE_HTTP=true only on a trusted network", http.StatusForbidden)
+		return
+	}
 	if m.IsAuthenticated(r) {
 		next := r.URL.Query().Get("next")
 		if r.Method == http.MethodPost {
