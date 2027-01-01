@@ -120,16 +120,11 @@ func TestMainListenerFlowSurvivesApplicationRestart(t *testing.T) {
 	}
 
 	firstServer := httptest.NewServer(routes.Router(first))
-	unauthenticated, err := firstServer.Client().Post(firstServer.URL+"/setup", "application/json", strings.NewReader(`{"name":"noderun"}`))
-	if err != nil {
-		t.Fatalf("unauthenticated POST /setup failed: %v", err)
-	}
-	_ = unauthenticated.Body.Close()
-	if unauthenticated.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated POST /setup status = %d, want 401", unauthenticated.StatusCode)
+	if got := postHook(t, firstServer.Client(), firstServer.URL); got != "restart-ok" {
+		t.Fatalf("first public response = %q", got)
 	}
 	if got := postHook(t, authenticatedClient(t, firstServer), firstServer.URL); got != "restart-ok" {
-		t.Fatalf("first response = %q", got)
+		t.Fatalf("first authenticated response = %q", got)
 	}
 	firstServer.Close()
 	if err := first.ShutdownWorkflows(ctx); err != nil {
@@ -151,7 +146,7 @@ func TestMainListenerFlowSurvivesApplicationRestart(t *testing.T) {
 	var lastErr error
 	for time.Now().Before(deadline) {
 		func() {
-			resp, err := authenticatedClient(t, secondServer).Post(secondServer.URL+"/setup", "application/json", strings.NewReader(`{"name":"noderun"}`))
+			resp, err := secondServer.Client().Post(secondServer.URL+"/setup", "application/json", strings.NewReader(`{"name":"noderun"}`))
 			if err != nil {
 				lastErr = err
 				return

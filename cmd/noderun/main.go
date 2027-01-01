@@ -197,6 +197,20 @@ func useBoundPortInDerivedURL(cfg config.ConfigInterface, listener net.Listener)
 	return nil
 }
 
+func newHTTPServer(cfg config.ConfigInterface, handler http.Handler, tlsConfig *tls.Config) *http.Server {
+	readTimeout := time.Duration(cfg.GetHTTPReadTimeoutSeconds()) * time.Second
+	readHeaderTimeout := 5 * time.Second
+	if readTimeout > 0 && readTimeout < readHeaderTimeout {
+		readHeaderTimeout = readTimeout
+	}
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		TLSConfig:         tlsConfig,
+	}
+}
+
 func runServer(overrides config.Overrides) error {
 	cfg, err := config.NewFromEnv(overrides)
 	if err != nil {
@@ -237,11 +251,7 @@ func runServer(overrides config.Overrides) error {
 		}
 	}()
 
-	server := &http.Server{
-		Handler:           routes.CleanDuplicateSlashes(routes.Router(a)),
-		ReadHeaderTimeout: 5 * time.Second,
-		TLSConfig:         tlsConfig,
-	}
+	server := newHTTPServer(cfg, routes.CleanDuplicateSlashes(routes.Router(a)), tlsConfig)
 	serveErr := make(chan error, 1)
 	go func() {
 		if tlsConfig != nil {

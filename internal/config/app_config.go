@@ -24,21 +24,31 @@ func appConfig(env *envValidator) appSettings {
 	port := env.GetStringOrDefault(KEY_APP_PORT, "8080")
 	tlsCertFile := env.GetString(KEY_TLS_CERT_FILE)
 	url := env.GetStringOrDefault(KEY_APP_URL, defaultAppURL(host, port, tlsCertFile != ""))
+	httpReadTimeoutSeconds := 30
+	if raw := strings.TrimSpace(env.GetString(KEY_HTTP_READ_TIMEOUT_SECONDS)); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			env.Add(fmt.Errorf("%s must be an integer number of seconds: %w", KEY_HTTP_READ_TIMEOUT_SECONDS, err))
+		} else {
+			httpReadTimeoutSeconds = parsed
+		}
+	}
 
 	return appSettings{
-		name:            env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
-		url:             url,
-		host:            host,
-		port:            port,
-		env:             env.GetStringOrDefault(KEY_APP_ENVIRONMENT, APP_ENVIRONMENT_LOCAL),
-		debug:           env.GetBool(KEY_APP_DEBUG),
-		dataDir:         dataDir,
-		credentialsKey:  secretString(KEY_CREDENTIALS_KEY),
-		adminPassword:   secretString(KEY_ADMIN_PASSWORD),
-		adminPasswdHash: env.GetString(KEY_ADMIN_PASSWORD_HASH),
-		tlsCertFile:     tlsCertFile,
-		tlsKeyFile:      env.GetString(KEY_TLS_KEY_FILE),
-		trustProxy:      env.GetBool(KEY_TRUST_PROXY),
+		name:                   env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
+		url:                    url,
+		host:                   host,
+		port:                   port,
+		env:                    env.GetStringOrDefault(KEY_APP_ENVIRONMENT, APP_ENVIRONMENT_LOCAL),
+		debug:                  env.GetBool(KEY_APP_DEBUG),
+		dataDir:                dataDir,
+		credentialsKey:         secretString(KEY_CREDENTIALS_KEY),
+		adminPassword:          secretString(KEY_ADMIN_PASSWORD),
+		adminPasswdHash:        env.GetString(KEY_ADMIN_PASSWORD_HASH),
+		tlsCertFile:            tlsCertFile,
+		tlsKeyFile:             env.GetString(KEY_TLS_KEY_FILE),
+		trustProxy:             env.GetBool(KEY_TRUST_PROXY),
+		httpReadTimeoutSeconds: httpReadTimeoutSeconds,
 	}
 }
 
@@ -59,19 +69,20 @@ func validateEncodedValue(key string) error {
 
 // appSettings holds the application-level configuration values.
 type appSettings struct {
-	name            string
-	url             string
-	host            string
-	port            string
-	env             string
-	debug           bool
-	dataDir         string
-	credentialsKey  string
-	adminPassword   string
-	adminPasswdHash string
-	tlsCertFile     string
-	tlsKeyFile      string
-	trustProxy      bool
+	name                   string
+	url                    string
+	host                   string
+	port                   string
+	env                    string
+	debug                  bool
+	dataDir                string
+	credentialsKey         string
+	adminPassword          string
+	adminPasswdHash        string
+	tlsCertFile            string
+	tlsKeyFile             string
+	trustProxy             bool
+	httpReadTimeoutSeconds int
 }
 
 // DefaultDataDir returns the per-user data directory used when neither the
@@ -123,6 +134,9 @@ func validateAppSettings(env *envValidator, cfg ConfigInterface) {
 	}
 	if cfg.GetDataDir() == "" {
 		env.Add(fmt.Errorf("%s must not be empty", KEY_DATA_DIR))
+	}
+	if timeout := cfg.GetHTTPReadTimeoutSeconds(); timeout < 0 || timeout > 86400 {
+		env.Add(fmt.Errorf("%s must be between 0 and 86400 seconds", KEY_HTTP_READ_TIMEOUT_SECONDS))
 	}
 	if (cfg.GetTLSCertFile() == "") != (cfg.GetTLSKeyFile() == "") {
 		env.Add(fmt.Errorf("%s and %s must either both be set or both be empty", KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE))

@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dracory/noderun/internal/config"
 	"golang.org/x/crypto/bcrypt"
@@ -138,6 +140,38 @@ func TestHelpExitsSuccessfully(t *testing.T) {
 		if code := runCLI(args, nil, &stdout, &stderr); code != 0 {
 			t.Fatalf("runCLI(%v) exit = %d, want 0", args, code)
 		}
+	}
+}
+
+func TestProductionServerUsesConfiguredReadTimeout(t *testing.T) {
+	t.Setenv(config.KEY_DATA_DIR, t.TempDir())
+	t.Setenv(config.KEY_HTTP_READ_TIMEOUT_SECONDS, "90")
+	cfg, err := config.NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newHTTPServer(cfg, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), nil)
+	if server.ReadTimeout != 90*time.Second {
+		t.Fatalf("ReadTimeout = %s, want 90s", server.ReadTimeout)
+	}
+	if server.ReadHeaderTimeout != 5*time.Second {
+		t.Fatalf("ReadHeaderTimeout = %s, want 5s", server.ReadHeaderTimeout)
+	}
+}
+
+func TestProductionServerCapsHeaderTimeoutAtShortReadTimeout(t *testing.T) {
+	t.Setenv(config.KEY_DATA_DIR, t.TempDir())
+	t.Setenv(config.KEY_HTTP_READ_TIMEOUT_SECONDS, "1")
+	cfg, err := config.NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newHTTPServer(cfg, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), nil)
+	if server.ReadTimeout != time.Second {
+		t.Fatalf("ReadTimeout = %s, want 1s", server.ReadTimeout)
+	}
+	if server.ReadHeaderTimeout != time.Second {
+		t.Fatalf("ReadHeaderTimeout = %s, want 1s", server.ReadHeaderTimeout)
 	}
 }
 

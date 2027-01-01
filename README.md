@@ -61,6 +61,14 @@ Open <http://127.0.0.1:8080> and log in with the password used to generate the h
 
 The editor loads Vue, Bootstrap, and the flow editor from public CDNs. The browser therefore needs internet access even though NodeRun itself is self-contained.
 
+## Flow HTTP endpoints
+
+`httpTrigger` and `submitIn` nodes configured with `listener: "main"` serve on NodeRun's root HTTP surface. They are public by default, matching Node-RED's `http-in` model: deploying a flow at `/hello` makes `GET /hello` callable without an admin session. Treat deployment as a security-sensitive operation and do not expose NodeRun directly to an untrusted network unless every deployed flow is intended to be reachable. Upgrading also changes already-deployed `listener: "main"` endpoints from their previous accidental admin-only behavior to public access, so audit existing flows before upgrading.
+
+A `submitIn` node configured with `auth: "admin"` still requires NodeRun admin credentials inside the node handler and stamps the authenticated identity in `msg.submit.submittedBy`. Clients may use either the admin session cookie or HTTP Basic authentication with username `admin` and the provisioned admin password; Basic attempts share the login rate limiter. Basic is intended for non-browser API clients because browsers cache those credentials and may resend them with cross-site requests; browser administration should use the strict-SameSite admin session instead. NodeRun accepts Basic only over TLS, direct loopback, or a trusted HTTPS proxy hop (`NODERUN_TRUST_PROXY=true` when applicable); requests carrying forwarding headers are not treated as direct loopback. Failed authentication only emits a `WWW-Authenticate: Basic` challenge on those same secure transports; unsafe transports receive `403 Forbidden` without the prompt, so plaintext clients are not prompted to expose reusable admin credentials. Dedicated node listeners are plaintext HTTP, so do not expose Basic-protected endpoints on them to untrusted networks. Flows that need API keys, signatures, IP allowlists, or another custom policy should implement that validation in the flow.
+
+Flow endpoints cannot claim NodeRun's reserved `/api/*`, `/editor`, `/dashboard`, `/css`, `/js`, or `/favicon.ico` paths. NodeRun currently applies no login-rate limiting or CSRF protection to public flow endpoints because they are flow-defined application traffic. For internet-facing deployments, terminate TLS in a reverse proxy and use the proxy or the flow itself for request size limits, throttling, and additional authentication. Configure the proxy to preserve or add forwarding headers, especially `X-Forwarded-Proto`: a same-host proxy that omits them is indistinguishable from a direct loopback client at the socket layer.
+
 ## CLI
 
 ```text
@@ -102,6 +110,7 @@ Configuration precedence is:
 | `NODERUN_CREDENTIALS_KEY` | generated locally | 32-byte credential key as hex, base64, or raw bytes |
 | `NODERUN_ADMIN_PASSWORD_HASH` | required | Bcrypt admin password hash; use single quotes in `.env` |
 | `NODERUN_TRUST_PROXY` | `false` | Trust sanitized `X-Forwarded-For`/`X-Forwarded-Proto` from a reverse proxy |
+| `NODERUN_HTTP_READ_TIMEOUT_SECONDS` | `30` | Whole-request read deadline (`0` disables it) |
 | `NODERUN_TLS_CERT_FILE` | unset | TLS certificate chain file; requires key file |
 | `NODERUN_TLS_KEY_FILE` | unset | TLS private key file; requires certificate file |
 | `DB_DRIVER` | `sqlite` | `sqlite`, `turso`, `postgres`, or `mysql` (`mariadb` aliases to `mysql`) |

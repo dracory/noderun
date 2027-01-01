@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bufio"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -88,6 +89,119 @@ func TestLoginRequiresCSRFAndCreatesAuthenticatedSession(t *testing.T) {
 	}
 	if !m.IsAuthenticated(req) {
 		t.Fatal("session is not authenticated after login")
+	}
+}
+
+func TestAuthenticateNodeRequestAcceptsBasicAdmin(t *testing.T) {
+	m := newTestManager(t)
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.RemoteAddr = "127.0.0.1:43210"
+	req.SetBasicAuth("admin", testPassword)
+	user, ok := m.AuthenticateNodeRequest(req)
+	if !ok || user != "admin" {
+		t.Fatalf("AuthenticateNodeRequest = (%q, %v), want admin true", user, ok)
+	}
+}
+
+func TestAuthenticateNodeRequestRejectsBasicAdminOnPlaintextRemote(t *testing.T) {
+	m := newTestManager(t)
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.RemoteAddr = "192.0.2.10:43210"
+	req.SetBasicAuth("admin", testPassword)
+	if user, ok := m.AuthenticateNodeRequest(req); ok {
+		t.Fatalf("plaintext remote AuthenticateNodeRequest = (%q, true), want false", user)
+	}
+
+	req.TLS = &tls.ConnectionState{}
+	if user, ok := m.AuthenticateNodeRequest(req); !ok || user != "admin" {
+		t.Fatalf("TLS AuthenticateNodeRequest = (%q, %v), want admin true", user, ok)
+	}
+}
+
+func TestAuthenticateNodeRequestRejectsProxiedPlaintextLoopback(t *testing.T) {
+	m := newTestManager(t)
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.RemoteAddr = "127.0.0.1:43210"
+	req.Header.Set("X-Forwarded-Proto", "http")
+	req.SetBasicAuth("admin", testPassword)
+	if user, ok := m.AuthenticateNodeRequest(req); ok {
+		t.Fatalf("proxied plaintext AuthenticateNodeRequest = (%q, true), want false", user)
+	}
+}
+
+func TestAuthenticateNodeRequestAcceptsTrustedForwardedHTTPS(t *testing.T) {
+	m := newTestManager(t)
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.RemoteAddr = "192.0.2.10:43210"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.SetBasicAuth("admin", testPassword)
+	if user, ok := m.AuthenticateNodeRequest(req); ok {
+		t.Fatalf("untrusted forwarded HTTPS AuthenticateNodeRequest = (%q, true), want false", user)
+	}
+
+	m.trustProxy = true
+	if user, ok := m.AuthenticateNodeRequest(req); !ok || user != "admin" {
+		t.Fatalf("trusted forwarded HTTPS AuthenticateNodeRequest = (%q, %v), want admin true", user, ok)
+	}
+}
+
+func TestAuthenticateNodeRequestTrustedProxyFrontendPlaintextWinsOverBackendTLS(t *testing.T) {
+	m := newTestManager(t)
+	m.trustProxy = true
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.RemoteAddr = "192.0.2.10:43210"
+	req.TLS = &tls.ConnectionState{}
+	req.Header.Set("X-Forwarded-Proto", "http")
+	req.SetBasicAuth("admin", testPassword)
+	if user, ok := m.AuthenticateNodeRequest(req); ok {
+		t.Fatalf("frontend-plaintext reencrypted AuthenticateNodeRequest = (%q, true), want false", user)
+	}
+	if m.HTTPAuthChallengeAllowed(req) {
+		t.Fatal("frontend-plaintext reencrypted transport must not allow a Basic challenge")
+	}
+}
+
+func TestAuthenticateNodeRequestRejectsBadBasicCredentials(t *testing.T) {
+	m := newTestManager(t)
+	for _, credentials := range [][2]string{
+		{"admin", "wrong-password"},
+		{"other", testPassword},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+		req.RemoteAddr = "127.0.0.1:43210"
+		req.SetBasicAuth(credentials[0], credentials[1])
+		if user, ok := m.AuthenticateNodeRequest(req); ok {
+			t.Fatalf("AuthenticateNodeRequest(%q) = (%q, true), want false", credentials[0], user)
+		}
+	}
+}
+
+func TestHTTPAuthChallengeAllowedMatchesCredentialTransportPolicy(t *testing.T) {
+	m := newTestManager(t)
+
+	directLoopback := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	directLoopback.RemoteAddr = "127.0.0.1:43210"
+	if !m.HTTPAuthChallengeAllowed(directLoopback) {
+		t.Fatal("direct loopback should allow a Basic challenge")
+	}
+
+	plaintextRemote := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	plaintextRemote.RemoteAddr = "192.0.2.10:43210"
+	if m.HTTPAuthChallengeAllowed(plaintextRemote) {
+		t.Fatal("plaintext remote transport must not allow a Basic challenge")
+	}
+
+	proxiedLoopback := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	proxiedLoopback.RemoteAddr = "127.0.0.1:43210"
+	proxiedLoopback.Header.Set("X-Forwarded-Proto", "http")
+	if m.HTTPAuthChallengeAllowed(proxiedLoopback) {
+		t.Fatal("proxied plaintext transport must not allow a Basic challenge")
+	}
+
+	m.trustProxy = true
+	proxiedLoopback.Header.Set("X-Forwarded-Proto", "https")
+	if !m.HTTPAuthChallengeAllowed(proxiedLoopback) {
+		t.Fatal("trusted HTTPS proxy hop should allow a Basic challenge")
 	}
 }
 

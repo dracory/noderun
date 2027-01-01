@@ -68,6 +68,7 @@ type AppConfigInterface interface {
 	GetTLSCertFile() string
 	GetTLSKeyFile() string
 	GetTrustProxy() bool
+	GetHTTPReadTimeoutSeconds() int
 
 	IsEnvDevelopment() bool
 	IsEnvLocal() bool
@@ -114,13 +115,14 @@ type configImplementation struct {
 	appUrl   string
 	appDebug bool
 
-	dataDir         string
-	credentialsKey  string
-	adminPassword   string
-	adminPasswdHash string
-	tlsCertFile     string
-	tlsKeyFile      string
-	trustProxy      bool
+	dataDir                string
+	credentialsKey         string
+	adminPassword          string
+	adminPasswdHash        string
+	tlsCertFile            string
+	tlsKeyFile             string
+	trustProxy             bool
+	httpReadTimeoutSeconds int
 
 	databaseConnections map[string]DatabaseConnectionConfigInterface
 }
@@ -184,6 +186,7 @@ func (c *configImplementation) setAppConfig(s appSettings) {
 	c.tlsCertFile = s.tlsCertFile
 	c.tlsKeyFile = s.tlsKeyFile
 	c.trustProxy = s.trustProxy
+	c.httpReadTimeoutSeconds = s.httpReadTimeoutSeconds
 }
 
 // SetAppName sets the application name.
@@ -245,6 +248,11 @@ func (c *configImplementation) GetTLSKeyFile() string { return c.tlsKeyFile }
 
 // GetTrustProxy reports whether sanitized proxy forwarding headers are trusted.
 func (c *configImplementation) GetTrustProxy() bool { return c.trustProxy }
+
+// GetHTTPReadTimeoutSeconds returns the whole-request read deadline in seconds.
+func (c *configImplementation) GetHTTPReadTimeoutSeconds() int {
+	return c.httpReadTimeoutSeconds
+}
 
 // IsEnvDevelopment reports whether the environment is development.
 func (c *configImplementation) IsEnvDevelopment() bool {

@@ -390,6 +390,67 @@ func (m *Manager) AuthUserID(r *http.Request) string {
 	return ""
 }
 
+// secureNodeCredentialTransport reports whether plaintext-sensitive node
+// credentials are protected by TLS, a trusted HTTPS proxy hop, or a direct
+// loopback client. A trusted proxy's frontend protocol takes precedence over
+// backend TLS because credential exposure happens on the client-to-proxy hop.
+// Forwarding headers otherwise fail closed: a same-host proxy is
+// indistinguishable from a loopback client at the socket layer, so requests
+// that identify themselves as proxied are not treated as direct loopback.
+func (m *Manager) secureNodeCredentialTransport(r *http.Request) bool {
+	if m.trustProxy {
+		if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
+			return strings.EqualFold(proto, "https")
+		}
+	}
+	for _, header := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Real-Ip", "Via"} {
+		if r.Header.Get(header) != "" {
+			return false
+		}
+	}
+	if r.TLS != nil {
+		return true
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// HTTPAuthChallengeAllowed reports whether a failed node endpoint
+// authentication may advertise HTTP Basic. It intentionally shares the
+// transport policy with Basic credential acceptance so plaintext remote or
+// proxied-plaintext requests are rejected without prompting users to send
+// reusable admin credentials over an unsafe connection.
+func (m *Manager) HTTPAuthChallengeAllowed(r *http.Request) bool {
+	return m.secureNodeCredentialTransport(r)
+}
+
+// AuthenticateNodeRequest authenticates node-served endpoints that opt into
+// admin credentials. An authenticated admin session is accepted first;
+// otherwise HTTP Basic must use username "admin" and the provisioned admin
+// password over TLS, loopback, or a trusted HTTPS proxy hop. Basic attempts
+// share the login rate limiter.
+func (m *Manager) AuthenticateNodeRequest(r *http.Request) (string, bool) {
+	if m.IsAuthenticated(r) {
+		return m.AuthUserID(r), true
+	}
+	if !m.secureNodeCredentialTransport(r) {
+		return "", false
+	}
+	username, password, ok := r.BasicAuth()
+	if !ok || subtle.ConstantTimeCompare([]byte(username), []byte("admin")) != 1 {
+		return "", false
+	}
+	_, valid := m.verifyLogin(m.clientIP(r), password)
+	if !valid {
+		return "", false
+	}
+	return "admin", true
+}
+
 func (m *Manager) clientIP(r *http.Request) string {
 	if m.trustProxy {
 		forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0])
