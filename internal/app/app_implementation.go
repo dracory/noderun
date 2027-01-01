@@ -46,6 +46,9 @@ func MigrateDatabase(cfg config.ConfigInterface) error {
 	if cfg == nil {
 		return errors.New("cfg is nil")
 	}
+	if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
+		return fmt.Errorf("create data directory: %w", err)
+	}
 	neatDB, err := databaseOpen(cfg)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)

@@ -58,7 +58,8 @@ func TestResetPasswordCommandReadsPipedPassword(t *testing.T) {
 }
 
 func TestMigrateDatabaseCommand(t *testing.T) {
-	dir := t.TempDir()
+	root := t.TempDir()
+	dir := filepath.Join(root, "created-data-dir")
 	dbPath := filepath.Join(dir, "noderun.db")
 	t.Setenv(config.KEY_DEFAULT_DB_DRIVER, "sqlite")
 	t.Setenv(config.KEY_DEFAULT_DB_DATABASE, dbPath)
