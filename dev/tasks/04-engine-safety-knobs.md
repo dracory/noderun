@@ -90,8 +90,8 @@ lines 272–283). Prototype semantics: maxSteps `0` = engine default.
    mode rather than describing an unset root as implicitly unrestricted.
 4. **`noderun` PR — operator configuration.** Add and validate
    `NODERUN_FILE_ROOT`, `NODERUN_FILE_ROOT_UNRESTRICTED`,
-   `NODERUN_ALLOW_EXEC`, `NODERUN_MAX_STEPS`, and `NODERUN_MAX_INFLIGHT`
-   in `internal/config`; defer `NODERUN_RUNNER_ID` until its lease-identity
+   `NODERUN_ALLOW_EXEC` and `NODERUN_MAX_STEPS` in
+   `internal/config`; defer `NODERUN_RUNNER_ID` until its lease-identity
    interaction is designed. Wire the values in `app.New`, create a
    configured file root with mode `0o700` without chmodding an existing
    root, reject relative roots and conflicting root/unrestricted settings,
@@ -127,8 +127,10 @@ lines 272–283). Prototype semantics: maxSteps `0` = engine default.
      (matches engine default — no behavior change).
    - `NODERUN_MAX_STEPS` — int; `0`/unset = engine default (10000);
      negative disables quota (document as dangerous).
-   - Consider `NODERUN_MAX_INFLIGHT` for `MaxInflightTraversals` —
-     include only if trivial; otherwise note as future work.
+   - Do not expose `NODERUN_MAX_INFLIGHT` yet: changing the traversal
+     bound interacts with link handoff admission and file-poller replay
+     behavior, so it is future engine work rather than a trivial operator
+     knob.
    - Consider `NODERUN_RUNNER_ID` — override the derived instance hash
      for operators who want stable identity across host changes; verify
      interaction with `instanceRunnerID` lease semantics first.

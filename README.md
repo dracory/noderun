@@ -120,7 +120,6 @@ Configuration precedence is:
 | `NODERUN_FILE_ROOT_UNRESTRICTED` | `false` | Dangerous explicit opt-in to unrestricted local filesystem access |
 | `NODERUN_ALLOW_EXEC` | `false` | Enable exec nodes (`1` or `true`) |
 | `NODERUN_MAX_STEPS` | `0` | Per-message step quota; `0` uses the engine default, negative disables it |
-| `NODERUN_MAX_INFLIGHT` | `0` | Concurrent traversal bound; `0` uses the engine default, negative disables it |
 | `NODERUN_HTTP_READ_TIMEOUT_SECONDS` | `30` | Whole-request read deadline (`0` disables it) |
 | `NODERUN_TLS_CERT_FILE` | unset | TLS certificate chain file; requires key file |
 | `NODERUN_TLS_KEY_FILE` | unset | TLS private key file; requires certificate file |

@@ -16,7 +16,7 @@ func clearConfigEnv(t *testing.T) {
 	for _, key := range []string{
 		KEY_APP_HOST, KEY_APP_PORT, KEY_APP_ENVIRONMENT, KEY_APP_NAME, KEY_APP_URL, KEY_APP_DEBUG,
 		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH, KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE, KEY_TRUST_PROXY, KEY_HTTP_READ_TIMEOUT_SECONDS,
-		KEY_FILE_ROOT, KEY_FILE_ROOT_UNRESTRICTED, KEY_ALLOW_EXEC, KEY_MAX_STEPS, KEY_MAX_INFLIGHT,
+		KEY_FILE_ROOT, KEY_FILE_ROOT_UNRESTRICTED, KEY_ALLOW_EXEC, KEY_MAX_STEPS,
 		KEY_DEFAULT_DB_DRIVER, KEY_DEFAULT_DB_DATABASE, KEY_DEFAULT_DB_HOST, KEY_DEFAULT_DB_PORT,
 		KEY_DEFAULT_DB_USERNAME, KEY_DEFAULT_DB_PASSWORD, KEY_DEFAULT_DB_DSN, KEY_DEFAULT_DB_SSL_MODE,
 	} {
@@ -62,8 +62,8 @@ func TestNewFromEnvDefaults(t *testing.T) {
 	if cfg.GetHTTPReadTimeoutSeconds() != 30 {
 		t.Errorf("HTTP read timeout = %d, want 30", cfg.GetHTTPReadTimeoutSeconds())
 	}
-	if cfg.GetFileRoot() != "" || cfg.GetFileRootUnrestricted() || cfg.GetAllowExec() || cfg.GetMaxSteps() != 0 || cfg.GetMaxInflight() != 0 {
-		t.Errorf("engine safety defaults = root %q unrestricted %v exec %v steps %d inflight %d", cfg.GetFileRoot(), cfg.GetFileRootUnrestricted(), cfg.GetAllowExec(), cfg.GetMaxSteps(), cfg.GetMaxInflight())
+	if cfg.GetFileRoot() != "" || cfg.GetFileRootUnrestricted() || cfg.GetAllowExec() || cfg.GetMaxSteps() != 0 {
+		t.Errorf("engine safety defaults = root %q unrestricted %v exec %v steps %d", cfg.GetFileRoot(), cfg.GetFileRootUnrestricted(), cfg.GetAllowExec(), cfg.GetMaxSteps())
 	}
 	conn := cfg.GetDatabaseConnectionByName("default")
 	if conn.GetDriver() != "sqlite" {
@@ -107,13 +107,12 @@ func TestNewFromEnvEngineSafetyValues(t *testing.T) {
 	t.Setenv(KEY_FILE_ROOT, root)
 	t.Setenv(KEY_ALLOW_EXEC, "1")
 	t.Setenv(KEY_MAX_STEPS, "123")
-	t.Setenv(KEY_MAX_INFLIGHT, "45")
 	cfg, err := NewFromEnv()
 	if err != nil {
 		t.Fatalf("NewFromEnv() failed: %v", err)
 	}
-	if cfg.GetFileRoot() != root || !cfg.GetAllowExec() || cfg.GetMaxSteps() != 123 || cfg.GetMaxInflight() != 45 {
-		t.Fatalf("engine safety values = root %q exec %v steps %d inflight %d", cfg.GetFileRoot(), cfg.GetAllowExec(), cfg.GetMaxSteps(), cfg.GetMaxInflight())
+	if cfg.GetFileRoot() != root || !cfg.GetAllowExec() || cfg.GetMaxSteps() != 123 {
+		t.Fatalf("engine safety values = root %q exec %v steps %d", cfg.GetFileRoot(), cfg.GetAllowExec(), cfg.GetMaxSteps())
 	}
 }
 

@@ -43,7 +43,6 @@ const (
 	KEY_FILE_ROOT_UNRESTRICTED    = "NODERUN_FILE_ROOT_UNRESTRICTED"
 	KEY_ALLOW_EXEC                = "NODERUN_ALLOW_EXEC"
 	KEY_MAX_STEPS                 = "NODERUN_MAX_STEPS"
-	KEY_MAX_INFLIGHT              = "NODERUN_MAX_INFLIGHT"
 )
 
 // Database environment variable keys for the default connection.

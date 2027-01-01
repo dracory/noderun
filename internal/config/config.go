@@ -73,7 +73,6 @@ type AppConfigInterface interface {
 	GetFileRootUnrestricted() bool
 	GetAllowExec() bool
 	GetMaxSteps() int
-	GetMaxInflight() int
 
 	IsEnvDevelopment() bool
 	IsEnvLocal() bool
@@ -132,7 +131,6 @@ type configImplementation struct {
 	fileRootUnrestricted   bool
 	allowExec              bool
 	maxSteps               int
-	maxInflight            int
 
 	databaseConnections map[string]DatabaseConnectionConfigInterface
 }
@@ -201,7 +199,6 @@ func (c *configImplementation) setAppConfig(s appSettings) {
 	c.fileRootUnrestricted = s.fileRootUnrestricted
 	c.allowExec = s.allowExec
 	c.maxSteps = s.maxSteps
-	c.maxInflight = s.maxInflight
 }
 
 // SetAppName sets the application name.
@@ -280,9 +277,6 @@ func (c *configImplementation) GetAllowExec() bool { return c.allowExec }
 
 // GetMaxSteps returns the configured engine step quota override.
 func (c *configImplementation) GetMaxSteps() int { return c.maxSteps }
-
-// GetMaxInflight returns the configured concurrent traversal bound override.
-func (c *configImplementation) GetMaxInflight() int { return c.maxInflight }
 
 // IsEnvDevelopment reports whether the environment is development.
 func (c *configImplementation) IsEnvDevelopment() bool {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -181,7 +182,6 @@ func TestNewWiresEngineSafetyConfig(t *testing.T) {
 	t.Setenv(config.KEY_FILE_ROOT, root)
 	t.Setenv(config.KEY_ALLOW_EXEC, "1")
 	t.Setenv(config.KEY_MAX_STEPS, "321")
-	t.Setenv(config.KEY_MAX_INFLIGHT, "54")
 	cfg := newTestConfig(t)
 
 	a, err := New(cfg)
@@ -194,8 +194,8 @@ func TestNewWiresEngineSafetyConfig(t *testing.T) {
 	if engine.FileRoot != root || engine.FileAccessMode() != nodebase.FileAccessConfined {
 		t.Fatalf("file policy = root %q mode %s", engine.FileRoot, engine.FileAccessMode())
 	}
-	if !engine.AllowExec || engine.MaxSteps != 321 || engine.MaxInflightTraversals != 54 {
-		t.Fatalf("engine limits = exec %v steps %d inflight %d", engine.AllowExec, engine.MaxSteps, engine.MaxInflightTraversals)
+	if !engine.AllowExec || engine.MaxSteps != 321 {
+		t.Fatalf("engine limits = exec %v steps %d", engine.AllowExec, engine.MaxSteps)
 	}
 	info, err := os.Stat(root)
 	if err != nil || !info.IsDir() {
@@ -232,6 +232,38 @@ func TestNewPreservesExistingFileRootPermissionsWithDotDot(t *testing.T) {
 	}
 	if got := a.GetWorkflowEngine().FileRoot; got != shared {
 		t.Fatalf("engine root = %q, want normalized %q", got, shared)
+	}
+}
+
+func TestNewResolvesSymlinkedFileRootParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires platform privileges")
+	}
+	base := t.TempDir()
+	realChild := filepath.Join(base, "real-child")
+	if err := os.Mkdir(realChild, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkChild := filepath.Join(base, "link-child")
+	if err := os.Symlink(realChild, linkChild); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.KEY_FILE_ROOT, filepath.Join(linkChild, "..", "files"))
+	cfg := newTestConfig(t)
+
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	want := filepath.Join(base, "files")
+	if got := a.GetWorkflowEngine().FileRoot; got != want {
+		t.Fatalf("engine root = %q, want filesystem-resolved %q", got, want)
+	}
+	info, err := os.Stat(want)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("resolved file root was not created: %v", err)
 	}
 }
 

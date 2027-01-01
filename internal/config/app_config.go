@@ -42,16 +42,6 @@ func appConfig(env *envValidator) appSettings {
 			maxSteps = parsed
 		}
 	}
-	maxInflight := 0
-	if raw := strings.TrimSpace(env.GetString(KEY_MAX_INFLIGHT)); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil {
-			env.Add(fmt.Errorf("%s must be an integer: %w", KEY_MAX_INFLIGHT, err))
-		} else {
-			maxInflight = parsed
-		}
-	}
-
 	return appSettings{
 		name:                   env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
 		url:                    url,
@@ -71,7 +61,6 @@ func appConfig(env *envValidator) appSettings {
 		fileRootUnrestricted:   env.GetBool(KEY_FILE_ROOT_UNRESTRICTED),
 		allowExec:              env.GetBool(KEY_ALLOW_EXEC),
 		maxSteps:               maxSteps,
-		maxInflight:            maxInflight,
 	}
 }
 
@@ -110,7 +99,6 @@ type appSettings struct {
 	fileRootUnrestricted   bool
 	allowExec              bool
 	maxSteps               int
-	maxInflight            int
 }
 
 // DefaultDataDir returns the per-user data directory used when neither the
