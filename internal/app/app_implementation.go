@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/dracory/noderun/internal/auth"
@@ -171,7 +172,8 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	engine.AllowExec = cfg.GetAllowExec()
 	engine.MaxSteps = cfg.GetMaxSteps()
 	engine.MaxInflightTraversals = cfg.GetMaxInflight()
-	if root := cfg.GetFileRoot(); root != "" {
+	if configuredRoot := cfg.GetFileRoot(); configuredRoot != "" {
+		root := filepath.Clean(configuredRoot)
 		if info, err := os.Stat(root); err != nil {
 			if !os.IsNotExist(err) {
 				_ = neatDB.Close()
@@ -180,10 +182,6 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 			if err := os.MkdirAll(root, 0o700); err != nil {
 				_ = neatDB.Close()
 				return nil, fmt.Errorf("create file root: %w", err)
-			}
-			if err := os.Chmod(root, 0o700); err != nil {
-				_ = neatDB.Close()
-				return nil, fmt.Errorf("secure file root: %w", err)
 			}
 		} else if !info.IsDir() {
 			_ = neatDB.Close()
@@ -196,7 +194,7 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 		engine.FileAccess = nodebase.FileAccessUnrestricted
 		logger.Warn("unrestricted filesystem access enabled for flow file nodes", "config", config.KEY_FILE_ROOT_UNRESTRICTED)
 	}
-	fileRootLog := cfg.GetFileRoot()
+	fileRootLog := engine.FileRoot
 	if fileRootLog == "" {
 		fileRootLog = "disabled"
 	}

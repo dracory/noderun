@@ -206,6 +206,35 @@ func TestNewWiresEngineSafetyConfig(t *testing.T) {
 	}
 }
 
+func TestNewPreservesExistingFileRootPermissionsWithDotDot(t *testing.T) {
+	shared := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(shared, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.KEY_FILE_ROOT, filepath.Join(shared, "missing", ".."))
+	cfg := newTestConfig(t)
+
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	info, err := os.Stat(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o770 {
+		t.Fatalf("existing root mode = %o, want preserved 770", info.Mode().Perm())
+	}
+	if got := a.GetWorkflowEngine().FileRoot; got != shared {
+		t.Fatalf("engine root = %q, want normalized %q", got, shared)
+	}
+}
+
 func TestNewDisablesFilesystemByDefault(t *testing.T) {
 	cfg := newTestConfig(t)
 
