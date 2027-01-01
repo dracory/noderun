@@ -102,11 +102,19 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	if cfg.GetAdminPassword() != "" {
 		return nil, errors.New("NODERUN_ADMIN_PASSWORD is no longer supported; run `noderun hash-password` and configure NODERUN_ADMIN_PASSWORD_HASH instead")
 	}
+	secureCookies := strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.GetAppUrl())), "https://")
+	secureCookiesConfigured := cfg.GetSecureCookies() != ""
+	if secureCookiesConfigured {
+		secureCookies = cfg.GetSecureCookies() == "true"
+	}
+	adminCookieName := auth.SessionCookieName(cfg.GetAppUrl())
 	authManager, err := auth.NewManager(auth.Options{
-		PasswordHash:  cfg.GetAdminPasswordHash(),
-		SecureCookies: strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.GetAppUrl())), "https://"),
-		TrustProxy:    cfg.GetTrustProxy(),
-		CookieName:    auth.SessionCookieName(cfg.GetAppUrl()),
+		PasswordHash:            cfg.GetAdminPasswordHash(),
+		SecureCookies:           secureCookies,
+		SecureCookiesConfigured: secureCookiesConfigured,
+		TrustProxy:              cfg.GetTrustProxy(),
+		AllowInsecureHTTP:       cfg.GetAllowInsecureHTTP(),
+		CookieName:              adminCookieName,
 	})
 	if err != nil {
 		return nil, err
@@ -171,6 +179,9 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	engine.RunnerID = instanceRunnerID(cfg)
 	engine.RunnerVersion = config.Version
 	engine.HTTPAuthChallengePolicy = authManager.HTTPAuthChallengeAllowed
+	if !cfg.GetExposeAdminSessionCookie() {
+		engine.RedactedHTTPRequestCookies = []string{adminCookieName}
+	}
 	engine.AllowExec = cfg.GetAllowExec()
 	engine.MaxSteps = cfg.GetMaxSteps()
 	if configuredRoot := cfg.GetFileRoot(); configuredRoot != "" {

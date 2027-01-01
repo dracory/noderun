@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
 
 	"github.com/dracory/nodebase"
@@ -87,6 +88,35 @@ func TestNew_NilConfig(t *testing.T) {
 	_, err := New(nil)
 	if err == nil {
 		t.Fatal("expected error for nil config")
+	}
+}
+
+func TestNewRedactsAdminSessionCookieByDefault(t *testing.T) {
+	cfg := newTestConfig(t)
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	want := auth.SessionCookieName(cfg.GetAppUrl())
+	got := a.GetWorkflowEngine().RedactedHTTPRequestCookies
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("redacted cookies = %v, want [%q]", got, want)
+	}
+}
+
+func TestNewExposeAdminSessionCookieEscapeHatch(t *testing.T) {
+	t.Setenv(config.KEY_EXPOSE_ADMIN_SESSION_COOKIE, "true")
+	cfg := newTestConfig(t)
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	if got := a.GetWorkflowEngine().RedactedHTTPRequestCookies; len(got) != 0 {
+		t.Fatalf("redacted cookies = %v, want none with escape hatch", got)
 	}
 }
 

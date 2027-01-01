@@ -452,6 +452,33 @@ func TestSecureCookieForDirectTLSConfigAndTrustedProxy(t *testing.T) {
 	}
 }
 
+func TestSecureCookieExplicitOverride(t *testing.T) {
+	m := newTestManager(t)
+	m.secureCookies = false
+	m.secureCookiesConfigured = true
+	req := httptest.NewRequest(http.MethodGet, "https://localhost/", nil)
+	req.TLS = &tls.ConnectionState{}
+	rec := httptest.NewRecorder()
+	if _, _, err := m.createSession(rec, req, m.cookieName); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rec.Header().Get("Set-Cookie"), "Secure") {
+		t.Fatalf("explicit false did not suppress Secure: %s", rec.Header().Get("Set-Cookie"))
+	}
+
+	m = newTestManager(t)
+	m.secureCookies = true
+	m.secureCookiesConfigured = true
+	req = httptest.NewRequest(http.MethodGet, "http://localhost/", nil)
+	rec = httptest.NewRecorder()
+	if _, _, err := m.createSession(rec, req, m.cookieName); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.Header().Get("Set-Cookie"), "Secure") {
+		t.Fatalf("explicit true did not mark cookie Secure: %s", rec.Header().Get("Set-Cookie"))
+	}
+}
+
 func TestTrustedProxyControlsLoginRateLimitIdentity(t *testing.T) {
 	m := newTestManager(t)
 	req := httptest.NewRequest(http.MethodPost, "http://localhost/", nil)
@@ -553,10 +580,62 @@ func TestSessionCookieUsesStrictSameSite(t *testing.T) {
 	}
 }
 
+func TestLoginTransportPolicy(t *testing.T) {
+	newRequest := func() *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/login", nil)
+		req.RemoteAddr = "192.0.2.10:43210"
+		return req
+	}
+	status := func(m *Manager, req *http.Request) int {
+		rec := httptest.NewRecorder()
+		m.LoginHandler(rec, req)
+		return rec.Code
+	}
+
+	if got := status(newTestManager(t), newRequest()); got != http.StatusForbidden {
+		t.Fatalf("plaintext remote login status = %d, want 403", got)
+	}
+
+	req := newRequest()
+	req.RemoteAddr = "127.0.0.1:43210"
+	if got := status(newTestManager(t), req); got != http.StatusOK {
+		t.Fatalf("loopback login status = %d, want 200", got)
+	}
+
+	req = newRequest()
+	req.TLS = &tls.ConnectionState{}
+	if got := status(newTestManager(t), req); got != http.StatusOK {
+		t.Fatalf("TLS login status = %d, want 200", got)
+	}
+
+	m, err := NewManager(Options{PasswordHash: testPasswordHash, TrustProxy: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = newRequest()
+	req.Header.Set("X-Forwarded-Proto", "https")
+	if got := status(m, req); got != http.StatusOK {
+		t.Fatalf("trusted HTTPS proxy login status = %d, want 200", got)
+	}
+	req.Header.Set("X-Forwarded-Proto", "http")
+	if got := status(m, req); got != http.StatusForbidden {
+		t.Fatalf("trusted plaintext proxy login status = %d, want 403", got)
+	}
+
+	m, err = NewManager(Options{PasswordHash: testPasswordHash, AllowInsecureHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := status(m, newRequest()); got != http.StatusOK {
+		t.Fatalf("insecure override login status = %d, want 200", got)
+	}
+}
+
 func TestAnonymousLoginFormUsesSeparateCookie(t *testing.T) {
 	m := newTestManager(t)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	req.RemoteAddr = "127.0.0.1:43210"
 	m.LoginHandler(rec, req)
 	cookies := rec.Result().Cookies()
 	formCookie := false
@@ -598,6 +677,7 @@ func TestAuthenticatedLoginPostPreservesFormDestination(t *testing.T) {
 	s.authenticated = true
 	form := url.Values{"next": {"/dashboard?tab=flows"}}
 	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	req.RemoteAddr = "127.0.0.1:43210"
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: m.cookieName, Value: id})
 	rec := httptest.NewRecorder()

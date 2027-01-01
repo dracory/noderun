@@ -33,6 +33,24 @@ func appConfig(env *envValidator) appSettings {
 			httpReadTimeoutSeconds = parsed
 		}
 	}
+	httpWriteTimeoutSeconds := 0
+	if raw := strings.TrimSpace(env.GetString(KEY_HTTP_WRITE_TIMEOUT_SECONDS)); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			env.Add(fmt.Errorf("%s must be an integer number of seconds: %w", KEY_HTTP_WRITE_TIMEOUT_SECONDS, err))
+		} else {
+			httpWriteTimeoutSeconds = parsed
+		}
+	}
+	secureCookies := ""
+	if raw := strings.TrimSpace(env.GetString(KEY_SECURE_COOKIES)); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			env.Add(fmt.Errorf("%s must be true or false when set: %w", KEY_SECURE_COOKIES, err))
+		} else {
+			secureCookies = strconv.FormatBool(parsed)
+		}
+	}
 	maxSteps := 0
 	if raw := strings.TrimSpace(env.GetString(KEY_MAX_STEPS)); raw != "" {
 		parsed, err := strconv.Atoi(raw)
@@ -43,25 +61,29 @@ func appConfig(env *envValidator) appSettings {
 		}
 	}
 	return appSettings{
-		name:                   env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
-		url:                    url,
-		host:                   host,
-		port:                   port,
-		env:                    env.GetStringOrDefault(KEY_APP_ENVIRONMENT, APP_ENVIRONMENT_LOCAL),
-		debug:                  env.GetBool(KEY_APP_DEBUG),
-		dataDir:                dataDir,
-		credentialsKey:         secretString(KEY_CREDENTIALS_KEY),
-		credentialsKeyring:     secretString(KEY_CREDENTIALS_KEYRING),
-		adminPassword:          secretString(KEY_ADMIN_PASSWORD),
-		adminPasswdHash:        env.GetString(KEY_ADMIN_PASSWORD_HASH),
-		tlsCertFile:            tlsCertFile,
-		tlsKeyFile:             env.GetString(KEY_TLS_KEY_FILE),
-		trustProxy:             env.GetBool(KEY_TRUST_PROXY),
-		httpReadTimeoutSeconds: httpReadTimeoutSeconds,
-		fileRoot:               strings.TrimSpace(env.GetString(KEY_FILE_ROOT)),
-		fileRootUnrestricted:   env.GetBool(KEY_FILE_ROOT_UNRESTRICTED),
-		allowExec:              env.GetBool(KEY_ALLOW_EXEC),
-		maxSteps:               maxSteps,
+		name:                     env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
+		url:                      url,
+		host:                     host,
+		port:                     port,
+		env:                      env.GetStringOrDefault(KEY_APP_ENVIRONMENT, APP_ENVIRONMENT_LOCAL),
+		debug:                    env.GetBool(KEY_APP_DEBUG),
+		dataDir:                  dataDir,
+		credentialsKey:           secretString(KEY_CREDENTIALS_KEY),
+		credentialsKeyring:       secretString(KEY_CREDENTIALS_KEYRING),
+		adminPassword:            secretString(KEY_ADMIN_PASSWORD),
+		adminPasswdHash:          env.GetString(KEY_ADMIN_PASSWORD_HASH),
+		tlsCertFile:              tlsCertFile,
+		tlsKeyFile:               env.GetString(KEY_TLS_KEY_FILE),
+		trustProxy:               env.GetBool(KEY_TRUST_PROXY),
+		allowInsecureHTTP:        env.GetBool(KEY_ALLOW_INSECURE_HTTP),
+		secureCookies:            secureCookies,
+		exposeAdminSessionCookie: env.GetBool(KEY_EXPOSE_ADMIN_SESSION_COOKIE),
+		httpReadTimeoutSeconds:   httpReadTimeoutSeconds,
+		httpWriteTimeoutSeconds:  httpWriteTimeoutSeconds,
+		fileRoot:                 strings.TrimSpace(env.GetString(KEY_FILE_ROOT)),
+		fileRootUnrestricted:     env.GetBool(KEY_FILE_ROOT_UNRESTRICTED),
+		allowExec:                env.GetBool(KEY_ALLOW_EXEC),
+		maxSteps:                 maxSteps,
 	}
 }
 
@@ -82,25 +104,29 @@ func validateEncodedValue(key string) error {
 
 // appSettings holds the application-level configuration values.
 type appSettings struct {
-	name                   string
-	url                    string
-	host                   string
-	port                   string
-	env                    string
-	debug                  bool
-	dataDir                string
-	credentialsKey         string
-	credentialsKeyring     string
-	adminPassword          string
-	adminPasswdHash        string
-	tlsCertFile            string
-	tlsKeyFile             string
-	trustProxy             bool
-	httpReadTimeoutSeconds int
-	fileRoot               string
-	fileRootUnrestricted   bool
-	allowExec              bool
-	maxSteps               int
+	name                     string
+	url                      string
+	host                     string
+	port                     string
+	env                      string
+	debug                    bool
+	dataDir                  string
+	credentialsKey           string
+	credentialsKeyring       string
+	adminPassword            string
+	adminPasswdHash          string
+	tlsCertFile              string
+	tlsKeyFile               string
+	trustProxy               bool
+	allowInsecureHTTP        bool
+	secureCookies            string
+	exposeAdminSessionCookie bool
+	httpReadTimeoutSeconds   int
+	httpWriteTimeoutSeconds  int
+	fileRoot                 string
+	fileRootUnrestricted     bool
+	allowExec                bool
+	maxSteps                 int
 }
 
 // DefaultDataDir returns the per-user data directory used when neither the
@@ -155,6 +181,12 @@ func validateAppSettings(env *envValidator, cfg ConfigInterface) {
 	}
 	if timeout := cfg.GetHTTPReadTimeoutSeconds(); timeout < 0 || timeout > 86400 {
 		env.Add(fmt.Errorf("%s must be between 0 and 86400 seconds", KEY_HTTP_READ_TIMEOUT_SECONDS))
+	}
+	if timeout := cfg.GetHTTPWriteTimeoutSeconds(); timeout < 0 || timeout > 86400 {
+		env.Add(fmt.Errorf("%s must be between 0 and 86400 seconds", KEY_HTTP_WRITE_TIMEOUT_SECONDS))
+	}
+	if value := cfg.GetSecureCookies(); value != "" && value != "true" && value != "false" {
+		env.Add(fmt.Errorf("%s must be true or false when set", KEY_SECURE_COOKIES))
 	}
 	if cfg.GetFileRoot() != "" && !filepath.IsAbs(cfg.GetFileRoot()) {
 		env.Add(fmt.Errorf("%s must be an absolute path", KEY_FILE_ROOT))

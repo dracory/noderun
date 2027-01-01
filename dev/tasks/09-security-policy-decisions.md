@@ -1,6 +1,6 @@
 # Task 09 — Security policy decisions: plaintext HTTP, secure cookies, session-cookie redaction, body deadlines
 
-Status: in progress — decisions recorded on 2027-01-01; implementation underway
+Status: implemented on 2027-01-01; pending upstream and integration review
 Priority: P1 — security posture; interacts with tasks 01 and 08
 Source: migrated from `dev/remaining-work.md` (Devin Review audit,
 2026-12-31) on 2027-01-01; that file was retired into the tasks

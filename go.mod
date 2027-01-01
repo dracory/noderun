@@ -8,8 +8,8 @@ require (
 	github.com/dracory/envenc v1.5.0
 	github.com/dracory/neat v0.71.0
 	github.com/dracory/nodeadmin v0.37.1-0.20270101215632-aa2004ededd0
-	github.com/dracory/nodebase v0.37.1-0.20270101215309-51c2b0c5eacd
-	github.com/dracory/noderunner v0.37.1-0.20270101215605-9c9338bf7b22
+	github.com/dracory/nodebase v0.37.1-0.20270101225740-450a7d5f629c
+	github.com/dracory/noderunner v0.37.1-0.20270101225740-5bfa394faf5f
 	github.com/dracory/nodestore v0.38.0
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
@@ -35,8 +35,8 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/coder/websocket v1.8.17 // indirect
-	github.com/dlclark/regexp2/v2 v2.19.0 // indirect
-	github.com/dop251/goja v0.0.0-20270101154749-7afbd42b7bb6 // indirect
+	github.com/dlclark/regexp2/v2 v2.20.0 // indirect
+	github.com/dop251/goja v0.0.0-20270101223229-d7dc9c6c7c9a // indirect
 	github.com/dracory/api v1.8.0 // indirect
 	github.com/dracory/cdn v1.13.0 // indirect
 	github.com/dracory/crypto v0.3.0 // indirect

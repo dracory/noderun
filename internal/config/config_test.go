@@ -15,7 +15,8 @@ func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		KEY_APP_HOST, KEY_APP_PORT, KEY_APP_ENVIRONMENT, KEY_APP_NAME, KEY_APP_URL, KEY_APP_DEBUG,
-		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_CREDENTIALS_KEYRING, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH, KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE, KEY_TRUST_PROXY, KEY_HTTP_READ_TIMEOUT_SECONDS,
+		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_CREDENTIALS_KEYRING, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH, KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE, KEY_TRUST_PROXY,
+		KEY_ALLOW_INSECURE_HTTP, KEY_SECURE_COOKIES, KEY_EXPOSE_ADMIN_SESSION_COOKIE, KEY_HTTP_READ_TIMEOUT_SECONDS, KEY_HTTP_WRITE_TIMEOUT_SECONDS,
 		KEY_FILE_ROOT, KEY_FILE_ROOT_UNRESTRICTED, KEY_ALLOW_EXEC, KEY_MAX_STEPS,
 		KEY_DEFAULT_DB_DRIVER, KEY_DEFAULT_DB_DATABASE, KEY_DEFAULT_DB_HOST, KEY_DEFAULT_DB_PORT,
 		KEY_DEFAULT_DB_USERNAME, KEY_DEFAULT_DB_PASSWORD, KEY_DEFAULT_DB_DSN, KEY_DEFAULT_DB_SSL_MODE,
@@ -61,6 +62,12 @@ func TestNewFromEnvDefaults(t *testing.T) {
 	}
 	if cfg.GetHTTPReadTimeoutSeconds() != 30 {
 		t.Errorf("HTTP read timeout = %d, want 30", cfg.GetHTTPReadTimeoutSeconds())
+	}
+	if cfg.GetHTTPWriteTimeoutSeconds() != 0 {
+		t.Errorf("HTTP write timeout = %d, want disabled default", cfg.GetHTTPWriteTimeoutSeconds())
+	}
+	if cfg.GetAllowInsecureHTTP() || cfg.GetSecureCookies() != "" || cfg.GetExposeAdminSessionCookie() {
+		t.Errorf("security policy defaults = insecure %v secure-cookies %q expose-session %v", cfg.GetAllowInsecureHTTP(), cfg.GetSecureCookies(), cfg.GetExposeAdminSessionCookie())
 	}
 	if cfg.GetFileRoot() != "" || cfg.GetFileRootUnrestricted() || cfg.GetAllowExec() || cfg.GetMaxSteps() != 0 {
 		t.Errorf("engine safety defaults = root %q unrestricted %v exec %v steps %d", cfg.GetFileRoot(), cfg.GetFileRootUnrestricted(), cfg.GetAllowExec(), cfg.GetMaxSteps())
@@ -319,6 +326,68 @@ func TestNewFromEnvTrustProxy(t *testing.T) {
 	}
 	if !cfg.GetTrustProxy() {
 		t.Fatal("trust proxy setting was not loaded")
+	}
+}
+
+func TestNewFromEnvSecurityPolicyValues(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_ALLOW_INSECURE_HTTP, "true")
+	t.Setenv(KEY_SECURE_COOKIES, "true")
+	t.Setenv(KEY_EXPOSE_ADMIN_SESSION_COOKIE, "1")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.GetAllowInsecureHTTP() || cfg.GetSecureCookies() != "true" || !cfg.GetExposeAdminSessionCookie() {
+		t.Fatalf("security policy values = insecure %v secure-cookies %q expose-session %v", cfg.GetAllowInsecureHTTP(), cfg.GetSecureCookies(), cfg.GetExposeAdminSessionCookie())
+	}
+}
+
+func TestNewFromEnvSecureCookiesFalse(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_SECURE_COOKIES, "false")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GetSecureCookies() != "false" {
+		t.Fatalf("secure-cookies override = %q, want false", cfg.GetSecureCookies())
+	}
+}
+
+func TestNewFromEnvRejectsMalformedSecureCookies(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_SECURE_COOKIES, "sometimes")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), KEY_SECURE_COOKIES) {
+		t.Fatalf("NewFromEnv error = %v, want secure-cookies validation", err)
+	}
+}
+
+func TestNewFromEnvHTTPWriteTimeout(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_HTTP_WRITE_TIMEOUT_SECONDS, "120")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GetHTTPWriteTimeoutSeconds() != 120 {
+		t.Fatalf("HTTP write timeout = %d, want 120", cfg.GetHTTPWriteTimeoutSeconds())
+	}
+}
+
+func TestNewFromEnvRejectsMalformedHTTPWriteTimeout(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_HTTP_WRITE_TIMEOUT_SECONDS, "2m")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), KEY_HTTP_WRITE_TIMEOUT_SECONDS) {
+		t.Fatalf("NewFromEnv error = %v, want HTTP write timeout validation", err)
+	}
+}
+
+func TestNewFromEnvRejectsNegativeHTTPWriteTimeout(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_HTTP_WRITE_TIMEOUT_SECONDS, "-1")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), KEY_HTTP_WRITE_TIMEOUT_SECONDS) {
+		t.Fatalf("NewFromEnv error = %v, want HTTP write timeout validation", err)
 	}
 }
 
