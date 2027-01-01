@@ -703,7 +703,7 @@ func safeNext(value string) string {
 	return value
 }
 
-func passwordForm(title, action, next, csrf, message string, confirm bool, setupToken bool) string {
+func passwordForm(title, action, next, csrf, message string, confirm bool, setupTokenPath string) string {
 	confirmField := ""
 	passwordMinLength := ""
 	if confirm {
@@ -711,12 +711,20 @@ func passwordForm(title, action, next, csrf, message string, confirm bool, setup
 		passwordMinLength = ` minlength="8"`
 	}
 	tokenField := ""
-	if setupToken {
-		tokenField = `<label>Setup token <input name="setup_token" type="password" autocomplete="off" required></label><p>The setup token is in the owner-only <code>setup-token</code> file in the data directory.</p>`
+	if setupTokenPath != "" {
+		tokenField = `<label>Setup token <input name="setup_token" type="password" autocomplete="off" required></label>
+<div class="hint"><p><strong>What is the setup token?</strong> It is a one-time code that proves you are the owner of this machine. Without it, anyone who can reach this page could claim the installation by setting the first admin password.</p>
+<p><strong>Where do I find it?</strong> Open this file in a text editor and copy its contents:</p>
+<p><code>` + html.EscapeString(setupTokenPath) + `</code></p>
+<p>The file is readable only by your user account and is deleted automatically once setup completes. The token is never written to the logs.</p></div>`
+	}
+	intro := ""
+	if confirm && setupTokenPath != "" {
+		intro = `<p>Welcome! This is the first run, so there is no admin account yet. Choose the password for the single administrator account below. You will use it to log in to the editor from now on.</p>`
 	}
 	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + html.EscapeString(title) + `</title>
-<style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:4rem auto;padding:0 1rem}label{display:block;margin:1rem 0}input{width:100%;padding:.5rem}button{padding:.6rem 1rem}.error{color:#9f1d20;background:#fdecec;padding:.7rem;border-radius:.3rem}</style>
-</head><body><h1>` + html.EscapeString(title) + `</h1>` + message + `
+<style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:4rem auto;padding:0 1rem}label{display:block;margin:1rem 0}input{width:100%;padding:.5rem}button{padding:.6rem 1rem}.error{color:#9f1d20;background:#fdecec;padding:.7rem;border-radius:.3rem}.hint{color:#444;font-size:.9rem;background:#f5f7fa;border-radius:.3rem;padding:.7rem;margin:.5rem 0}.hint p{margin:.4rem 0}.hint code{word-break:break-all;background:#e8ecf1;padding:.1rem .3rem;border-radius:.2rem}</style>
+</head><body><h1>` + html.EscapeString(title) + `</h1>` + intro + message + `
 <form method="post" action="` + html.EscapeString(action) + `">
 <input type="hidden" name="csrf_token" value="` + html.EscapeString(csrf) + `">
 <input type="hidden" name="next" value="` + html.EscapeString(next) + `">
@@ -775,7 +783,7 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	next := safeNext(r.URL.Query().Get("next"))
 	if r.Method == http.MethodGet {
-		writeHTML(w, http.StatusOK, passwordForm("Log in", LoginPath, next, s.csrf, "", false, false))
+		writeHTML(w, http.StatusOK, passwordForm("Log in", LoginPath, next, s.csrf, "", false, ""))
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -788,16 +796,16 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	next = safeNext(r.FormValue("next"))
 	if !validCSRF(s, r) {
-		writeHTML(w, http.StatusForbidden, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid CSRF token"), false, false))
+		writeHTML(w, http.StatusForbidden, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid CSRF token"), false, ""))
 		return
 	}
 	locked, ok := m.verifyLogin(m.clientIP(r), r.FormValue("password"))
 	if locked {
-		writeHTML(w, http.StatusTooManyRequests, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Too many failed attempts; try again later"), false, false))
+		writeHTML(w, http.StatusTooManyRequests, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Too many failed attempts; try again later"), false, ""))
 		return
 	}
 	if !ok {
-		writeHTML(w, http.StatusUnauthorized, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid password"), false, false))
+		writeHTML(w, http.StatusUnauthorized, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid password"), false, ""))
 		return
 	}
 	if _, _, err := m.replaceSession(w, r, m.formSessionID(r), true); err != nil {
@@ -819,7 +827,7 @@ func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeHTML(w, http.StatusOK, passwordForm("Create admin password", SetupPath, "/", s.csrf, "", true, true))
+		writeHTML(w, http.StatusOK, passwordForm("Create admin password", SetupPath, "/", s.csrf, "", true, m.setupTokenPath()))
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -831,16 +839,16 @@ func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validCSRF(s, r) {
-		writeHTML(w, http.StatusForbidden, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Invalid CSRF token"), true, true))
+		writeHTML(w, http.StatusForbidden, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Invalid CSRF token"), true, m.setupTokenPath()))
 		return
 	}
 	if !m.validSetupToken(r.FormValue("setup_token")) {
-		writeHTML(w, http.StatusForbidden, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Invalid setup token"), true, true))
+		writeHTML(w, http.StatusForbidden, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Invalid setup token"), true, m.setupTokenPath()))
 		return
 	}
 	password := r.FormValue("password")
 	if password != r.FormValue("confirm") {
-		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Passwords do not match"), true, true))
+		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Passwords do not match"), true, m.setupTokenPath()))
 		return
 	}
 
@@ -856,7 +864,7 @@ func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if resetErr != nil {
-		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML(resetErr.Error()), true, true))
+		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML(resetErr.Error()), true, m.setupTokenPath()))
 		return
 	}
 	if _, _, err := m.replaceSession(w, r, m.formSessionID(r), true); err != nil {

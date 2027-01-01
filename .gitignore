@@ -36,3 +36,4 @@ go.work.sum
 # Build artifacts
 bin/
 dist/
+tmp/
