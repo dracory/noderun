@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/dracory/noderun/internal/auth"
@@ -168,6 +169,39 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	engine.RunnerID = instanceRunnerID(cfg)
 	engine.RunnerVersion = config.Version
 	engine.HTTPAuthChallengePolicy = authManager.HTTPAuthChallengeAllowed
+	engine.AllowExec = cfg.GetAllowExec()
+	engine.MaxSteps = cfg.GetMaxSteps()
+	if configuredRoot := cfg.GetFileRoot(); configuredRoot != "" {
+		root := resolveConfiguredFileRoot(configuredRoot)
+		if info, err := os.Stat(root); err != nil {
+			if !os.IsNotExist(err) {
+				_ = neatDB.Close()
+				return nil, fmt.Errorf("inspect file root: %w", err)
+			}
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				_ = neatDB.Close()
+				return nil, fmt.Errorf("create file root: %w", err)
+			}
+		} else if !info.IsDir() {
+			_ = neatDB.Close()
+			return nil, fmt.Errorf("file root %q is not a directory", root)
+		}
+		engine.FileRoot = root
+		engine.FileAccess = nodebase.FileAccessConfined
+	}
+	if cfg.GetFileRootUnrestricted() {
+		engine.FileAccess = nodebase.FileAccessUnrestricted
+		logger.Warn("unrestricted filesystem access enabled for flow file nodes", "config", config.KEY_FILE_ROOT_UNRESTRICTED)
+	}
+	fileRootLog := engine.FileRoot
+	if fileRootLog == "" {
+		fileRootLog = "disabled"
+	}
+	var maxStepsLog any = engine.MaxStepsLimit(nil)
+	if cfg.GetMaxSteps() < 0 {
+		maxStepsLog = "disabled"
+	}
+	logger.Info("engine limits", "exec", engine.AllowExec, "file_root", fileRootLog, "file_access", engine.FileAccessMode().String(), "max_steps", maxStepsLog)
 
 	// Install the persistent context store before nodeadmin.New starts
 	// ResumeDeployed; nodeadmin preserves a caller-supplied ContextStore.
@@ -252,6 +286,34 @@ func (r *appImplementation) ShutdownWorkflows(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// resolveConfiguredFileRoot resolves symlinks before parent segments the
+// way the filesystem does. filepath.Clean alone is lexical and chooses the
+// wrong directory for paths such as link/../file-root when link is a
+// symlink. Missing trailing components are appended after the deepest
+// existing ancestor so a not-yet-created root can still be validated and
+// created.
+func resolveConfiguredFileRoot(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	missing := []string{}
+	cur := path
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(path)
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return resolved
+		}
+	}
 }
 
 func instanceRunnerID(cfg config.ConfigInterface) string {

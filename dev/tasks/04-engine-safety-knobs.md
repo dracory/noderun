@@ -60,6 +60,50 @@ lines 272–283). Prototype semantics: maxSteps `0` = engine default.
    flows) — but never silently.
 3. Log effective values at startup so the security posture is visible.
 
+## Implementation plan (2027-01-01)
+
+1. **`nodebase` PR — filesystem access model and node enforcement.**
+   Add a `FileAccessMode` type with three explicit states: `disabled`
+   (zero value/default), `confined`, and `unrestricted`. Add a small
+   structural host seam (for example `FileAccessMode() FileAccessMode`)
+   rather than changing the meaning of `FileRootPath` into a sentinel.
+   Hosts without the new method are treated as disabled when no root is
+   configured and confined when `FileRootPath()` is non-empty; this makes
+   the secure default apply to existing hosts while preserving confined
+   deployments. Centralize policy resolution in `filex.go`, return a
+   clear `filesystem access disabled; configure the host file root or
+   explicitly enable unrestricted access` error, and apply it uniformly
+   to `file`, `fileIn`, `fsIn`/`fsOut`, `watch`, and `tail`. Remote fs
+   locators cannot be confined to a local root, but the disabled posture
+   still denies them before any network dial. Update unit tests that
+   intentionally use unrestricted access to opt in explicitly.
+2. **`noderunner` PR — engine opt-in surface.** Consume the nodebase
+   change, add an engine-level filesystem access mode field defaulting to
+   disabled, infer confined mode when `FileRoot` is set, and expose the
+   mode through the host seam. Explicit unrestricted mode remains
+   available as a deliberate host choice. Add engine/host tests covering
+   the three states and keep existing `FileRoot` escape tests green.
+3. **`nodeadmin` PR — runtime override alignment.** Consume the engine
+   change so Settings file-root overrides update the filesystem access
+   mode consistently: a saved root confines access, while clearing the
+   override restores the startup posture. Report the effective access
+   mode rather than describing an unset root as implicitly unrestricted.
+4. **`noderun` PR — operator configuration.** Add and validate
+   `NODERUN_FILE_ROOT`, `NODERUN_FILE_ROOT_UNRESTRICTED`,
+   `NODERUN_ALLOW_EXEC` and `NODERUN_MAX_STEPS` in
+   `internal/config`; defer `NODERUN_RUNNER_ID` until its lease-identity
+   interaction is designed. Wire the values in `app.New`, create a
+   configured file root with mode `0o700` without chmodding an existing
+   root, reject relative roots and conflicting root/unrestricted settings,
+   log effective engine limits at startup (including `file_root=disabled`),
+   and warn loudly when unrestricted filesystem access is enabled. Update
+   README and `.env.example`, then add config/app/engine tests.
+5. **Integration order.** Land the upstream PRs first and use their
+   released versions in NodeRun when the owner cuts releases. If review
+   needs a runnable downstream PR before release, pin temporary upstream
+   pseudo-versions only as a clearly marked integration dependency, then
+   replace them with release tags before merge.
+
 ## Work items
 
 1. **Upstream first** (`nodebase`/`noderunner`, then release + bump):
@@ -83,8 +127,10 @@ lines 272–283). Prototype semantics: maxSteps `0` = engine default.
      (matches engine default — no behavior change).
    - `NODERUN_MAX_STEPS` — int; `0`/unset = engine default (10000);
      negative disables quota (document as dangerous).
-   - Consider `NODERUN_MAX_INFLIGHT` for `MaxInflightTraversals` —
-     include only if trivial; otherwise note as future work.
+   - Do not expose `NODERUN_MAX_INFLIGHT` yet: changing the traversal
+     bound interacts with link handoff admission and file-poller replay
+     behavior, so it is future engine work rather than a trivial operator
+     knob.
    - Consider `NODERUN_RUNNER_ID` — override the derived instance hash
      for operators who want stable identity across host changes; verify
      interaction with `instanceRunnerID` lease semantics first.

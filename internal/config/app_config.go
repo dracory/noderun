@@ -33,7 +33,15 @@ func appConfig(env *envValidator) appSettings {
 			httpReadTimeoutSeconds = parsed
 		}
 	}
-
+	maxSteps := 0
+	if raw := strings.TrimSpace(env.GetString(KEY_MAX_STEPS)); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			env.Add(fmt.Errorf("%s must be an integer: %w", KEY_MAX_STEPS, err))
+		} else {
+			maxSteps = parsed
+		}
+	}
 	return appSettings{
 		name:                   env.GetStringOrDefault(KEY_APP_NAME, "NodeRun"),
 		url:                    url,
@@ -49,6 +57,10 @@ func appConfig(env *envValidator) appSettings {
 		tlsKeyFile:             env.GetString(KEY_TLS_KEY_FILE),
 		trustProxy:             env.GetBool(KEY_TRUST_PROXY),
 		httpReadTimeoutSeconds: httpReadTimeoutSeconds,
+		fileRoot:               strings.TrimSpace(env.GetString(KEY_FILE_ROOT)),
+		fileRootUnrestricted:   env.GetBool(KEY_FILE_ROOT_UNRESTRICTED),
+		allowExec:              env.GetBool(KEY_ALLOW_EXEC),
+		maxSteps:               maxSteps,
 	}
 }
 
@@ -83,6 +95,10 @@ type appSettings struct {
 	tlsKeyFile             string
 	trustProxy             bool
 	httpReadTimeoutSeconds int
+	fileRoot               string
+	fileRootUnrestricted   bool
+	allowExec              bool
+	maxSteps               int
 }
 
 // DefaultDataDir returns the per-user data directory used when neither the
@@ -137,6 +153,12 @@ func validateAppSettings(env *envValidator, cfg ConfigInterface) {
 	}
 	if timeout := cfg.GetHTTPReadTimeoutSeconds(); timeout < 0 || timeout > 86400 {
 		env.Add(fmt.Errorf("%s must be between 0 and 86400 seconds", KEY_HTTP_READ_TIMEOUT_SECONDS))
+	}
+	if cfg.GetFileRoot() != "" && !filepath.IsAbs(cfg.GetFileRoot()) {
+		env.Add(fmt.Errorf("%s must be an absolute path", KEY_FILE_ROOT))
+	}
+	if cfg.GetFileRoot() != "" && cfg.GetFileRootUnrestricted() {
+		env.Add(fmt.Errorf("%s and %s must not both be set", KEY_FILE_ROOT, KEY_FILE_ROOT_UNRESTRICTED))
 	}
 	if (cfg.GetTLSCertFile() == "") != (cfg.GetTLSKeyFile() == "") {
 		env.Add(fmt.Errorf("%s and %s must either both be set or both be empty", KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE))
