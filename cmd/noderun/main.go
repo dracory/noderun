@@ -240,6 +240,7 @@ func runServer(overrides config.Overrides) error {
 	server := &http.Server{
 		Handler:           routes.CleanDuplicateSlashes(routes.Router(a)),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
 		TLSConfig:         tlsConfig,
 	}
 	serveErr := make(chan error, 1)

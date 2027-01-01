@@ -390,13 +390,34 @@ func (m *Manager) AuthUserID(r *http.Request) string {
 	return ""
 }
 
+// secureNodeCredentialTransport reports whether plaintext-sensitive node
+// credentials are protected by TLS, a trusted HTTPS proxy hop, or loopback.
+func (m *Manager) secureNodeCredentialTransport(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if m.trustProxy && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+		return true
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // AuthenticateNodeRequest authenticates node-served endpoints that opt into
 // admin credentials. An authenticated admin session is accepted first;
 // otherwise HTTP Basic must use username "admin" and the provisioned admin
-// password. Basic attempts share the login rate limiter.
+// password over TLS, loopback, or a trusted HTTPS proxy hop. Basic attempts
+// share the login rate limiter.
 func (m *Manager) AuthenticateNodeRequest(r *http.Request) (string, bool) {
 	if m.IsAuthenticated(r) {
 		return m.AuthUserID(r), true
+	}
+	if !m.secureNodeCredentialTransport(r) {
+		return "", false
 	}
 	username, password, ok := r.BasicAuth()
 	if !ok || subtle.ConstantTimeCompare([]byte(username), []byte("admin")) != 1 {

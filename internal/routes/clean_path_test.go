@@ -22,6 +22,18 @@ func TestCleanDuplicateSlashesRedirectsBeforeRouting(t *testing.T) {
 	}
 }
 
+func TestCleanDuplicateSlashesPreservesEncodedSlashes(t *testing.T) {
+	handler := CleanDuplicateSlashes(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/lookup/https%3A%2F%2Fexample.com", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; encoded slashes must not be redirected as separators", rec.Code)
+	}
+}
+
 func TestCleanDuplicateSlashesEscapesBackslashesInRedirect(t *testing.T) {
 	handler := CleanDuplicateSlashes(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)

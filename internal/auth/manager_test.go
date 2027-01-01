@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bufio"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -94,10 +95,42 @@ func TestLoginRequiresCSRFAndCreatesAuthenticatedSession(t *testing.T) {
 func TestAuthenticateNodeRequestAcceptsBasicAdmin(t *testing.T) {
 	m := newTestManager(t)
 	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.RemoteAddr = "127.0.0.1:43210"
 	req.SetBasicAuth("admin", testPassword)
 	user, ok := m.AuthenticateNodeRequest(req)
 	if !ok || user != "admin" {
 		t.Fatalf("AuthenticateNodeRequest = (%q, %v), want admin true", user, ok)
+	}
+}
+
+func TestAuthenticateNodeRequestRejectsBasicAdminOnPlaintextRemote(t *testing.T) {
+	m := newTestManager(t)
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.RemoteAddr = "192.0.2.10:43210"
+	req.SetBasicAuth("admin", testPassword)
+	if user, ok := m.AuthenticateNodeRequest(req); ok {
+		t.Fatalf("plaintext remote AuthenticateNodeRequest = (%q, true), want false", user)
+	}
+
+	req.TLS = &tls.ConnectionState{}
+	if user, ok := m.AuthenticateNodeRequest(req); !ok || user != "admin" {
+		t.Fatalf("TLS AuthenticateNodeRequest = (%q, %v), want admin true", user, ok)
+	}
+}
+
+func TestAuthenticateNodeRequestAcceptsTrustedForwardedHTTPS(t *testing.T) {
+	m := newTestManager(t)
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.RemoteAddr = "192.0.2.10:43210"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.SetBasicAuth("admin", testPassword)
+	if user, ok := m.AuthenticateNodeRequest(req); ok {
+		t.Fatalf("untrusted forwarded HTTPS AuthenticateNodeRequest = (%q, true), want false", user)
+	}
+
+	m.trustProxy = true
+	if user, ok := m.AuthenticateNodeRequest(req); !ok || user != "admin" {
+		t.Fatalf("trusted forwarded HTTPS AuthenticateNodeRequest = (%q, %v), want admin true", user, ok)
 	}
 }
 
@@ -108,6 +141,7 @@ func TestAuthenticateNodeRequestRejectsBadBasicCredentials(t *testing.T) {
 		{"other", testPassword},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+		req.RemoteAddr = "127.0.0.1:43210"
 		req.SetBasicAuth(credentials[0], credentials[1])
 		if user, ok := m.AuthenticateNodeRequest(req); ok {
 			t.Fatalf("AuthenticateNodeRequest(%q) = (%q, true), want false", credentials[0], user)
