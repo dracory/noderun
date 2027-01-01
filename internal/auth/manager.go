@@ -391,13 +391,21 @@ func (m *Manager) AuthUserID(r *http.Request) string {
 }
 
 // secureNodeCredentialTransport reports whether plaintext-sensitive node
-// credentials are protected by TLS, a trusted HTTPS proxy hop, or loopback.
+// credentials are protected by TLS, a trusted HTTPS proxy hop, or a direct
+// loopback client. Forwarding headers fail closed: a same-host proxy is
+// indistinguishable from a loopback client at the socket layer, so requests
+// that identify themselves as proxied are not treated as direct loopback.
 func (m *Manager) secureNodeCredentialTransport(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
 	if m.trustProxy && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
 		return true
+	}
+	for _, header := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Real-Ip", "Via"} {
+		if r.Header.Get(header) != "" {
+			return false
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

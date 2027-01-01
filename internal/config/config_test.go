@@ -15,7 +15,7 @@ func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		KEY_APP_HOST, KEY_APP_PORT, KEY_APP_ENVIRONMENT, KEY_APP_NAME, KEY_APP_URL, KEY_APP_DEBUG,
-		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH, KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE, KEY_TRUST_PROXY,
+		KEY_DATA_DIR, KEY_CREDENTIALS_KEY, KEY_ADMIN_PASSWORD, KEY_ADMIN_PASSWORD_HASH, KEY_TLS_CERT_FILE, KEY_TLS_KEY_FILE, KEY_TRUST_PROXY, KEY_HTTP_READ_TIMEOUT_SECONDS,
 		KEY_DEFAULT_DB_DRIVER, KEY_DEFAULT_DB_DATABASE, KEY_DEFAULT_DB_HOST, KEY_DEFAULT_DB_PORT,
 		KEY_DEFAULT_DB_USERNAME, KEY_DEFAULT_DB_PASSWORD, KEY_DEFAULT_DB_DSN, KEY_DEFAULT_DB_SSL_MODE,
 	} {
@@ -57,6 +57,9 @@ func TestNewFromEnvDefaults(t *testing.T) {
 	}
 	if cfg.GetAppEnv() != APP_ENVIRONMENT_LOCAL {
 		t.Errorf("env = %q, want local", cfg.GetAppEnv())
+	}
+	if cfg.GetHTTPReadTimeoutSeconds() != 30 {
+		t.Errorf("HTTP read timeout = %d, want 30", cfg.GetHTTPReadTimeoutSeconds())
 	}
 	conn := cfg.GetDatabaseConnectionByName("default")
 	if conn.GetDriver() != "sqlite" {
@@ -272,6 +275,26 @@ func TestNewFromEnvTrustProxy(t *testing.T) {
 	}
 	if !cfg.GetTrustProxy() {
 		t.Fatal("trust proxy setting was not loaded")
+	}
+}
+
+func TestNewFromEnvHTTPReadTimeout(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_HTTP_READ_TIMEOUT_SECONDS, "120")
+	cfg, err := NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GetHTTPReadTimeoutSeconds() != 120 {
+		t.Fatalf("HTTP read timeout = %d, want 120", cfg.GetHTTPReadTimeoutSeconds())
+	}
+}
+
+func TestNewFromEnvRejectsNegativeHTTPReadTimeout(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(KEY_HTTP_READ_TIMEOUT_SECONDS, "-1")
+	if _, err := NewFromEnv(); err == nil || !strings.Contains(err.Error(), KEY_HTTP_READ_TIMEOUT_SECONDS) {
+		t.Fatalf("NewFromEnv error = %v, want HTTP read timeout validation", err)
 	}
 }
 

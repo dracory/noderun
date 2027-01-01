@@ -118,6 +118,17 @@ func TestAuthenticateNodeRequestRejectsBasicAdminOnPlaintextRemote(t *testing.T)
 	}
 }
 
+func TestAuthenticateNodeRequestRejectsProxiedPlaintextLoopback(t *testing.T) {
+	m := newTestManager(t)
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.RemoteAddr = "127.0.0.1:43210"
+	req.Header.Set("X-Forwarded-Proto", "http")
+	req.SetBasicAuth("admin", testPassword)
+	if user, ok := m.AuthenticateNodeRequest(req); ok {
+		t.Fatalf("proxied plaintext AuthenticateNodeRequest = (%q, true), want false", user)
+	}
+}
+
 func TestAuthenticateNodeRequestAcceptsTrustedForwardedHTTPS(t *testing.T) {
 	m := newTestManager(t)
 	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
