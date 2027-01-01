@@ -3,11 +3,13 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dracory/noderun/internal/app"
 	"github.com/dracory/noderun/internal/routes"
@@ -49,6 +51,87 @@ func TestContribNodeWorkflowDeploys(t *testing.T) {
 	}
 	if err := engine.StopWorkflow(workflow.GetID()); err != nil {
 		t.Fatalf("StopWorkflow failed: %v", err)
+	}
+}
+
+func TestImportedWholeFeedReachesDownstreamNode(t *testing.T) {
+	feedServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+<title>Integration Feed</title><link>https://example.com/</link><description>Feed description</description>
+<item><guid>item-1</guid><title>First item</title><link>https://example.com/first</link><description>First summary</description><pubDate>Mon, 02 Jan 2006 15:04:05 GMT</pubDate></item>
+</channel></rss>`))
+	}))
+	defer feedServer.Close()
+
+	flowJSON := fmt.Sprintf(`[
+		{"id":"tab1","type":"tab","label":"Feed"},
+		{"id":"feed1","type":"feedparse","z":"tab1","url":%q,"interval":1440,"ignorefirst":false,"sendarray":true,"wires":[["debug1"]]},
+		{"id":"debug1","type":"debug","z":"tab1","active":true,"tosidebar":true,"console":false,"complete":"true","statusVal":"","wires":[]}
+	]`, feedServer.URL+"/feed.xml")
+	workflow, err := nodestore.ImportNodeRED([]byte(flowJSON))
+	if err != nil {
+		t.Fatalf("ImportNodeRED failed: %v", err)
+	}
+	debugID := ""
+	for _, node := range workflow.GetNodes() {
+		if node.GetType() == "debug" {
+			debugID = node.GetID()
+		}
+	}
+	if debugID == "" {
+		t.Fatal("imported workflow missing debug node")
+	}
+
+	engine := noderunner.NewWorkflowEngine()
+	if _, err := engine.DeployWorkflow(context.Background(), workflow, nodestore.NewMessage()); err != nil {
+		t.Fatalf("DeployWorkflow failed: %v", err)
+	}
+	defer func() { _ = engine.StopWorkflow(workflow.GetID()) }()
+
+	var debugJSON string
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) && debugJSON == "" {
+		_, _, events, _ := engine.GetWorkflowSnapshot(workflow.GetID(), 0)
+		for _, event := range events {
+			if event.NodeID == debugID && event.Level == "debug" {
+				debugJSON = event.Message
+				break
+			}
+		}
+		if debugJSON == "" {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if debugJSON == "" {
+		t.Fatal("downstream debug node never observed the whole-feed message")
+	}
+
+	var message struct {
+		Payload  any            `json:"payload"`
+		Metadata map[string]any `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(debugJSON), &message); err != nil {
+		t.Fatalf("debug message is not a serialized message: %v; %s", err, debugJSON)
+	}
+	if message.Payload != nil {
+		t.Fatalf("whole-feed payload = %#v, want nil like the contrib message", message.Payload)
+	}
+	meta, ok := message.Metadata["meta"].(map[string]any)
+	if !ok || meta["type"] != "rss" {
+		t.Fatalf("whole-feed metadata missing rss meta: %#v", message.Metadata["meta"])
+	}
+	if message.Metadata["title"] != "Integration Feed" {
+		t.Fatalf("whole-feed title = %#v", message.Metadata["title"])
+	}
+	items, ok := message.Metadata["items"].([]any)
+	if !ok || len(items) != 1 {
+		t.Fatalf("whole-feed items = %#v", message.Metadata["items"])
+	}
+	item, ok := items[0].(map[string]any)
+	if !ok || item["id"] != "item-1" || item["title"] != "First item" || item["description"] != "First summary" {
+		t.Fatalf("whole-feed item mismatch: %#v", items[0])
 	}
 }
 
