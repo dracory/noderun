@@ -1,6 +1,9 @@
 # Task 02 — Register `nodebase/contrib` node packs (and make packs configurable)
 
-Status: in progress (re-verified 2027-01-01 against nodebase v0.34.0)
+Status: implemented 2027-01-01 in <https://github.com/dracory/noderun/pull/12>
+(pending merge); runtime pack selection is documented as unsupported with
+nodebase's current `init()` registration model. Re-verified against nodebase
+v0.34.0.
 Priority: P1 — quick win, real missing functionality
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01)
 
