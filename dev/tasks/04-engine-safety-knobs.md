@@ -1,8 +1,36 @@
 # Task 04 — Engine safety knobs: `FileRoot` exposure + operator-configurable limits
 
-Status: proposed (revised 2026-01-01 after noderunner source verification)
+Status: proposed — **product decision recorded 2027-01-01: unset `FileRoot`
+must mean NO filesystem access at all, not unrestricted** (see Decision
+section). Revised 2026-01-01 after noderunner source verification.
 Priority: P1 — one real exposure (FileRoot); the rest is configurability
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01)
+
+## Decision (recorded 2027-01-01)
+
+Owner decision: **if `FileRoot` is not set, file nodes have no access by
+default.** The current upstream behavior — empty root passes paths through
+unchanged (`nodebase/filex.go` `ResolveFilePath`, shared by file, fileIn,
+fsIn, fsOut, watch, tail) — is unacceptable for an appliance running
+imported flows. Consequences:
+
+1. This **cannot be closed in NodeRun config alone**: there is no
+   `FileRoot` value meaning "deny all" — any set path still permits
+   operations inside it. The deny-by-default semantic is an **upstream
+   change in `nodebase`/`noderunner`** and must land there first (same
+   shape as task 01: upstream seam, release, integrate, bump go.mod).
+2. Upstream must keep an explicit escape hatch for unrestricted access
+   (Node-RED parity / trusted-flows deployments) — but as a deliberate
+   opt-in, never the default. Suggested shape (implementer may refine):
+   empty root = nodes fail with a clear "filesystem access is disabled"
+   error; a configured root = confined; a separate explicit engine/host
+   flag = unrestricted. Note `ResolveFilePath` today cannot distinguish
+   "disabled" from "unrestricted" — both are empty — so the host seam or
+   node-level check needs a real third state; do not implement it as a
+   magic sentinel path.
+3. Breaking-change review: kuikie prototype, nodeadmin e2e, and any
+   existing consumers relying on empty=unrestricted must be audited and
+   migrated deliberately; document in the upstream release notes.
 
 ## Background — verified engine defaults
 
@@ -34,13 +62,23 @@ lines 272–283). Prototype semantics: maxSteps `0` = engine default.
 
 ## Work items
 
-1. Config keys in `internal/config/` (adopt prototype names exactly —
-   cross-ecosystem consistency, and they're already in the `NODERUN_`
-   prefix):
-   - `NODERUN_FILE_ROOT` — default: `<data-dir>/files` (created with
-     0o700 if missing). This is the behavior change: file nodes confined
-     to a subdirectory of the data dir instead of the whole filesystem.
-     Operators needing broader access set it explicitly.
+1. **Upstream first** (`nodebase`/`noderunner`, then release + bump):
+   implement the three-state filesystem access semantic per the Decision
+   section — disabled by default, confined when a root is set,
+   unrestricted only behind an explicit opt-in. Clear node error message
+   for the disabled state (it surfaces in flow debug and deploy logs —
+   this is what migrating users will hit first). Audit and migrate
+   upstream tests/consumers relying on empty=unrestricted.
+2. Config keys in `internal/config/` (adopt prototype names where they
+   exist — cross-ecosystem consistency):
+   - `NODERUN_FILE_ROOT` — **no default**. Unset = file nodes disabled
+     (the decision). Set to an absolute path = confined access; create
+     the directory with 0o700 if missing (lazily — see the task-08
+     interaction note, now much simpler since nothing is created by
+     default).
+   - `NODERUN_FILE_ROOT_UNRESTRICTED` (or whatever the upstream opt-in
+     is named) — explicit dangerous escape hatch; log a warning at
+     startup when enabled.
    - `NODERUN_ALLOW_EXEC` — `"1"`/`true` enables exec nodes; default off
      (matches engine default — no behavior change).
    - `NODERUN_MAX_STEPS` — int; `0`/unset = engine default (10000);
@@ -53,37 +91,46 @@ lines 272–283). Prototype semantics: maxSteps `0` = engine default.
    - Do NOT expose `AllowOSEnv` as an enable knob without a deliberate
      product decision — NodeRun itself passes secrets via env vars, so
      enabling it hands them to flows. If exposed at all, document loudly.
-2. Wire in `app.New` where `RunnerID`/`RunnerVersion` are set.
-3. Validation: reject non-absolute `FileRoot`; create the default
-   directory with owner-only permissions; reject negative `MaxSteps`
-   unless explicitly documented as the disable mechanism.
-4. Startup log: `logger.Info("engine limits", "exec", ...,
-   "file_root", ..., "max_steps", ...)`.
-5. Docs: README config table + `.env.example`; a short "Flow security
-   posture" paragraph explaining the defaults.
-6. Tests: config parsing; `app.New` wiring; FileRoot default creation.
+3. Wire in `app.New` where `RunnerID`/`RunnerVersion` are set.
+4. Validation: reject non-absolute `FileRoot`; reject negative
+   `MaxSteps` unless explicitly documented as the disable mechanism.
+5. Startup log: `logger.Info("engine limits", "exec", ...,
+   "file_root", ..., "max_steps", ...)` — including the literal string
+   `disabled` when no root is set so operators see the posture.
+6. Docs: README config table + `.env.example`; a "Flow security posture"
+   paragraph stating file nodes are disabled until a root is configured,
+   with migration notes for Node-RED users (link task 07 docs).
+7. Tests: config parsing; `app.New` wiring; disabled-state node failure;
+   confined access inside the root; escape rejection.
 
 ## Acceptance criteria
 
-- Default install: a file-read node pointed at the data directory or
-  `/etc/passwd` fails; one pointed inside `<data-dir>/files` works.
+- Default install (no `NODERUN_FILE_ROOT`): file/fileIn/fsIn/fsOut/
+  watch/tail nodes fail with a clear "filesystem access disabled" error —
+  regardless of target path.
+- `NODERUN_FILE_ROOT=/some/dir`: file operations inside the dir succeed;
+  paths escaping it (`..`, symlink escapes — `ResolveFilePath` already
+  handles CWE-59) are rejected.
+- Unrestricted access works only behind the explicit opt-in, which logs
+  a startup warning.
 - `NODERUN_ALLOW_EXEC=1` makes exec nodes work; unset they fail closed.
-- Startup log shows effective values.
-- README + `.env.example` document all new vars.
-- `go test ./...`, `go vet ./...` clean.
+- Startup log shows effective values, including `file_root=disabled`.
+- README + `.env.example` document all new vars and the disabled default.
+- `go test ./...`, `go vet ./...` clean in both repos.
 
 ## Risks / open questions
 
-- Confining FileRoot by default is a **behavior change vs. Node-RED**
-  (which is unrestricted) — migration friction for flows that read files
-  elsewhere. Mitigate: clear error message from the engine already
-  exists? verify; document in migration notes (Task 07 docs).
-- `<data-dir>/files` inside the data dir means flow-written files land in
-  the backup scope — arguably correct, but note it in backup docs.
-- **Interaction with task 08 (lazy data directory)**: defaulting FileRoot
-  into the data dir re-couples the filesystem dependency task 08 item 2
-  is trying to remove. Options: make the FileRoot default lazy too
-  (create only when a file node first needs it), or accept the file root
-  as the single sanctioned use of the data dir. Resolve when
-  implementing; do not silently reintroduce unconditional creation.
+- Disabled-by-default is a **behavior change vs. Node-RED** (which is
+  unrestricted) — migration friction for any flow touching files.
+  Mitigate: the disabled-state error message must say exactly how to
+  enable access (`NODERUN_FILE_ROOT`); document in migration notes
+  (task 07 docs).
+- ~~Interaction with task 08 (lazy data directory)~~ — largely dissolved
+  by the decision: nothing is created by default anymore. Only when an
+  operator sets `NODERUN_FILE_ROOT` inside the data dir does the
+  coupling exist, and then it is their explicit choice.
+- Breaking change upstream for other consumers (kuikie prototype!) —
+  the prototype currently relies on empty=unrestricted via
+  `NODERUN_FILE_ROOT` config; coordinate the upstream release so its
+  deployments opt in deliberately.
 - Multi-instance: FileRoot is per-process local config, fine.

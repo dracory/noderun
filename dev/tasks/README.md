@@ -12,7 +12,7 @@ nodebase contrib packs (PR #12), and **03** `global.base_url` seeding
 
 | # | Task | Priority | Theme |
 |---|------|----------|-------|
-| 04 | [Engine safety knobs](04-engine-safety-knobs.md) | P1 | `AllowExec`/`AllowOSEnv`/`MaxSteps` already safe by default — the one real exposure is unrestricted `FileRoot` |
+| 04 | [Engine safety knobs](04-engine-safety-knobs.md) | P1 | **decision recorded 2027-01-01: unset FileRoot = no filesystem access at all** — requires upstream `nodebase`/`noderunner` three-state semantic first; rest is operator-configurable limits |
 | 05 | [Credential keyring rotation](05-credential-keyring-audit.md) | P1 | plaintext audit + rotation primitives already exist in nodestore — remaining work is keyring config + `rotate-credentials` CLI plumbing; downstream of 08 |
 | 06 | [Declarative Go workflows CLI](06-declarative-workflows-cli.md) | P2 | editor "Export as Go" already ships in nodeadmin — remaining gap is offline CLI (export/diff; materialize deferred) |
 | 07 | [Import/export CLI, backup, runbooks](07-import-backup-runbooks.md) | P2 | editor Node-RED import/export already exists — remaining gaps are offline CLI, `noderun backup` (VACUUM INTO), and a `docs/` directory |
@@ -36,11 +36,13 @@ Parallelizable: 06/07 with the 04/05 line once 08 is done.
 
 ## Cross-cutting notes
 
-- Tasks 05 and parts of 09 may require upstream changes in
-  `nodestore`/`nodebase`/`nodeadmin`; those live in sibling repos under
-  `D:\PROJECTs\_modules_dracory\` and should land there first, then bump
-  NodeRun's `go.mod`. (Task 01 showed the path: upstream seam first,
-  release, then integrate.)
+- Tasks 04, 05 and parts of 09 require upstream changes in
+  `nodebase`/`noderunner`/`nodestore`/`nodeadmin`; those live in sibling
+  repos under `D:\PROJECTs\_modules_dracory\` and should land there
+  first, then bump NodeRun's `go.mod`. (Task 01 showed the path:
+  upstream seam first, release, then integrate.) Note the kuikie
+  prototype is a downstream consumer affected by task 04's breaking
+  `FileRoot` semantic change — coordinate.
 - Current dependency pins (2027-01-01): nodeadmin v0.37.0, noderunner
   v0.37.0, nodestore v0.37.0, nodebase v0.37.0, entitystore v1.29.2,
   neat v0.71.0. Task files cite verification versions in their status
