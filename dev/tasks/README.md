@@ -6,7 +6,7 @@ performed 2026-01-01. Each file is a self-contained implementation task.
 
 | # | Task | Priority | Theme |
 |---|------|----------|-------|
-| 01 | [Public flow endpoint surface](01-public-flow-endpoints.md) | P0 | `listener:"main"` nodes require admin auth — upstream fix: expose nodeadmin's endpoint router as a mountable public handler (revised 2026-01-01; prototype's router-swap hack explicitly rejected) |
+| 01 | [Public flow endpoint surface](01-public-flow-endpoints.md) | ~~P0~~ ✅ done | **Implemented 2027-01-01** — nodeadmin v0.34.1 `PublicEndpoints()` seam + nodebase v0.34.0/noderunner v0.34.1 auth-challenge hardening; integration in noderun commit f8fb490 / PR #11 |
 | 02 | [Register `nodebase/contrib` packs](02-nodebase-contrib-packs.md) | P1 | contrib nodes (digest, feedparse, sqlstringformat, legacy mysql) missing — verified member list; mysql driver already a direct dep (revised 2026-01-01) |
 | 03 | [Set `global.base_url` from `APP_URL`](03-global-base-url.md) | P1 | API + ordering verified against v0.30.0 — must run after `nodeadmin.New` or the value lands in the replaced memory store |
 | 04 | [Engine safety knobs](04-engine-safety-knobs.md) | P1 | revised: `AllowExec`/`AllowOSEnv`/`MaxSteps` already safe by default — the one real exposure is unrestricted `FileRoot` |
@@ -26,7 +26,7 @@ discovery order. Implement in this order instead:
 | 1 | **09** (decisions only) | Cheap — four product decisions, no code. Gates design choices in 01 (public endpoints change the plaintext/cookie/deadline calculus) and unblocks everything else security-shaped. |
 | 2 | **02, 03** | Independent quick wins; can land any time, ideal warm-up or parallel work. |
 | 3 | **08** (remainder) | P0 architectural foundation — credential-key fail-closed + lazy data dir. Reshapes 05 and interacts with 04's FileRoot default; must precede both. |
-| 4 | **01** | Largest piece: upstream `nodeadmin` change + router composition. Benefits from 09 decisions being made first. |
+| ~~4~~ | **01** ✅ | Done 2027-01-01 ahead of order — landed without waiting on 09's decisions; decisions 1/3/4 in task 09 should now be re-read in post-01 reality (public endpoints already exist). |
 | 5 | **04** | After 08 so the FileRoot/data-dir coupling question is already resolved. |
 | 6 | **05** | Downstream of 08 per its rebase section — rotation command prints env config in the env-only model. |
 | 7 | **07, 06** | Feature work, independent of the security line. 07 first (operator-facing backup/docs, migration audience), then 06; they share `nodestore` conversion code so keep them adjacent. |
