@@ -40,6 +40,8 @@ func runCLI(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 			return 0
 		case "reset-password":
 			return runResetPassword(args[1:], stdin, stdout, stderr)
+		case "migrate-database":
+			return runMigrateDatabase(args[1:], stdout, stderr)
 		case "help", "--help", "-h":
 			printUsage(stdout)
 			return 0
@@ -74,6 +76,7 @@ func printUsage(w io.Writer) {
   noderun [--host HOST] [--port PORT] [--data-dir DIR]
   noderun version
   noderun reset-password [--data-dir DIR]
+  noderun migrate-database [--data-dir DIR]
 
 With no configuration, noderun serves the admin on 127.0.0.1:8080 using SQLite
 in the operating system's per-user data directory.
@@ -120,6 +123,33 @@ func runResetPassword(args []string, stdin *os.File, stdout, stderr io.Writer) i
 		return 1
 	}
 	_, _ = fmt.Fprintln(stdout, "admin password updated; restart NodeRun for the new password to take effect")
+	return 0
+}
+
+func runMigrateDatabase(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("migrate-database", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dataDirFlag := fs.String("data-dir", "", "data directory")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintf(stderr, "migrate-database does not accept positional arguments\n")
+		return 2
+	}
+	cfg, err := config.NewFromEnv(config.Overrides{DataDir: resolveDataDir(*dataDirFlag)})
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun migrate-database:", err)
+		return 1
+	}
+	if err := app.MigrateDatabase(cfg); err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun migrate-database:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintln(stdout, "database migrations completed")
 	return 0
 }
 

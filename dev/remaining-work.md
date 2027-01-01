@@ -14,7 +14,9 @@ terminal multi-segment wildcard HTTP trigger paths are rejected clearly at deplo
 time by `nodeadmin`'s endpoint router, PostgreSQL schema metadata follows wrapped
 connections' custom `search_path` in `neat` v0.70.0, and MySQL workflow templates use
 wide attribute storage with atomic workflow imports through `entitystore` v1.29.1 and
-`nodestore` v0.33.0. Those completed entries are no longer tracked here.
+`nodestore` v0.33.1. Endpoint router locks, deployment rollback,
+inactive-webhook fallback responses, and lease reconciliation are fixed through
+`nodeadmin` v0.32.1 and `noderunner` v0.32.2. Those completed entries are no longer tracked here.
 
 ## 1. Decide policy before changing code
 
@@ -96,10 +98,6 @@ changes in the owning repositories, followed by dependency updates here.
 
 | Repository | Required work | Review finding |
 | --- | --- | --- |
-| `nodeadmin` | Release endpoint-router locks before invoking handlers so open WebSockets and slow requests cannot block route replacement or shutdown. | [Open WebSockets block graceful shutdown](https://github.com/dracory/noderun/pull/2#discussion_r5110338661) |
-| `nodeadmin` / `noderunner` | Honor deployment cancellation or roll back activation when a webhook deploy request times out. | [Timed-out webhook deploys still start](https://github.com/dracory/noderun/pull/2#discussion_r5110284846) |
-| `nodeadmin` / `noderunner` | Do not acknowledge inactive or failed restored webhooks as successfully delivered. | [Inactive webhooks falsely acknowledge delivery](https://github.com/dracory/noderun/pull/2#discussion_r5110338809) |
-| `nodeadmin` / `noderunner` | Reconcile persisted deployed workflows with lease ownership after runner replacement. | [Workflows stay offline after runner replacement](https://github.com/dracory/noderun/pull/2#discussion_r5110560842) |
 | `nodebase` / `nodeadmin` | If policy 1.3 chooses redaction, implement cookie/header redaction where HTTP requests are converted to workflow messages. | [Workflow messages expose admin sessions](https://github.com/dracory/noderun/pull/4#discussion_r5110215675) |
 
 ## 3. Operational behavior already documented

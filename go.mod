@@ -6,11 +6,12 @@ require (
 	github.com/dracory/entitystore v1.29.1
 	github.com/dracory/env v1.4.0
 	github.com/dracory/neat v0.70.0
-	github.com/dracory/nodeadmin v0.32.0
-	github.com/dracory/noderunner v0.32.0
+	github.com/dracory/nodeadmin v0.32.1
+	github.com/dracory/noderunner v0.32.2
 	github.com/dracory/nodestore v0.33.1
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
+	github.com/gofrs/flock v0.13.2
 	github.com/lib/pq v1.12.3
 	github.com/tursodatabase/libsql-client-go v0.0.0-20260528064733-9d5d30a29a60
 	golang.org/x/crypto v0.62.0
@@ -54,7 +55,6 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
 	github.com/goccy/go-json v0.12.0 // indirect
-	github.com/gofrs/flock v0.13.2 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/pprof v0.0.0-20261230204839-d7239a2d8d7f // indirect
 	github.com/google/s2a-go v0.1.11 // indirect

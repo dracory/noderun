@@ -263,6 +263,11 @@ func writeTempAdminPasswordFile(path string, data []byte, perm os.FileMode) (str
 		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("secure temporary admin password permissions: %w", err)
 	}
+	if err := verifyFilePermissions(tmp, perm); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("secure temporary admin password permissions: %w", err)
+	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
@@ -280,7 +285,34 @@ func writeTempAdminPasswordFile(path string, data []byte, perm os.FileMode) (str
 	return tmpPath, nil
 }
 
+func lockAdminPasswordPublication(path string) (*flock.Flock, error) {
+	// This is an operating-system file lock rather than a lock directory: if
+	// a publisher stops abruptly, the OS releases the lock and future first-run
+	// setup is not blocked by an abandoned lock artifact. The separate artifact
+	// name also leaves any lock directory created by an intermediate
+	// implementation inert.
+	initLock := flock.New(path + ".init-flock")
+	lockCtx, cancelLock := context.WithTimeout(context.Background(), 10*time.Second)
+	locked, err := initLock.TryLockContext(lockCtx, 10*time.Millisecond)
+	cancelLock()
+	if err != nil {
+		_ = initLock.Close()
+		return nil, fmt.Errorf("acquire admin password initialization lock: %w", err)
+	}
+	if !locked {
+		_ = initLock.Close()
+		return nil, errors.New("publish admin password: initialization lock did not clear")
+	}
+	return initLock, nil
+}
+
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	initLock, err := lockAdminPasswordPublication(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = initLock.Unlock() }()
+
 	tmpPath, err := writeTempAdminPasswordFile(path, data, perm)
 	if err != nil {
 		return err
@@ -312,21 +344,13 @@ func writeFileAtomicOnce(path string, data []byte, perm os.FileMode) error {
 	}
 	defer func() { _ = os.Remove(tmpPath) }()
 
-	// Serialise cooperating first-time publishers before using the best
-	// no-replace primitive the filesystem offers. This is an operating-system
-	// file lock rather than a lock directory: if a publisher stops abruptly,
-	// the OS releases the lock and future first-run setup is not blocked by an
-	// abandoned lock artifact. The separate artifact name also leaves any lock
-	// directory created by an intermediate implementation inert.
-	initLock := flock.New(path + ".init-flock")
-	lockCtx, cancelLock := context.WithTimeout(context.Background(), 10*time.Second)
-	locked, err := initLock.TryLockContext(lockCtx, 10*time.Millisecond)
-	cancelLock()
+	// Serialise cooperating publishers before using the best no-replace
+	// primitive the filesystem offers. ResetPassword uses the same lock, so a
+	// successful recovery cannot be overwritten by a first startup that checked
+	// for the password before the recovery was published.
+	initLock, err := lockAdminPasswordPublication(path)
 	if err != nil {
-		return fmt.Errorf("acquire admin password initialization lock: %w", err)
-	}
-	if !locked {
-		return errors.New("publish admin password: initialization lock did not clear")
+		return err
 	}
 	defer func() { _ = initLock.Unlock() }()
 

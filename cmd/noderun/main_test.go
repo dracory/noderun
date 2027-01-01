@@ -57,6 +57,26 @@ func TestResetPasswordCommandReadsPipedPassword(t *testing.T) {
 	}
 }
 
+func TestMigrateDatabaseCommand(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "noderun.db")
+	t.Setenv(config.KEY_DEFAULT_DB_DRIVER, "sqlite")
+	t.Setenv(config.KEY_DEFAULT_DB_DATABASE, dbPath)
+	t.Setenv(config.KEY_DEFAULT_DB_DSN, "")
+
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"migrate-database", "--data-dir", dir}, nil, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "database migrations completed") {
+		t.Fatalf("unexpected stdout %q", stdout.String())
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("migration did not create SQLite database: %v", err)
+	}
+}
+
 func TestUnknownCommandIsUsageError(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := runCLI([]string{"serve"}, nil, &stdout, &stderr)
@@ -107,6 +127,7 @@ func TestResolveDataDirDecodesEnvironmentValue(t *testing.T) {
 func TestHelpExitsSuccessfully(t *testing.T) {
 	for _, args := range [][]string{
 		{"reset-password", "--help"},
+		{"migrate-database", "--help"},
 		{"--port", "8081", "--help"},
 	} {
 		var stdout, stderr bytes.Buffer

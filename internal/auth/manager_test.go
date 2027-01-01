@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gofrs/flock"
@@ -775,6 +776,54 @@ func TestWriteFileAtomicOnceFallsBackWhenHardLinksFail(t *testing.T) {
 	}
 	if err := probe.Unlock(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestResetWinsAgainstPausedFirstStartupPublication(t *testing.T) {
+	oldLinkFile := linkFile
+	defer func() { linkFile = oldLinkFile }()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, passwordFile)
+	enteredPublication := make(chan struct{})
+	releasePublication := make(chan struct{})
+	var closeOnce sync.Once
+	linkFile = func(_, _ string) error {
+		closeOnce.Do(func() { close(enteredPublication) })
+		<-releasePublication
+		return errors.New("hard links unsupported")
+	}
+
+	startupResult := make(chan error, 1)
+	go func() {
+		startupResult <- writeFileAtomicOnce(path, []byte("startup-hash"), 0o600)
+	}()
+	<-enteredPublication
+
+	resetResult := make(chan error, 1)
+	go func() {
+		resetResult <- writeFileAtomic(path, []byte("reset-hash"), 0o600)
+	}()
+	select {
+	case err := <-resetResult:
+		close(releasePublication)
+		t.Fatalf("reset completed while first startup held the publication lock: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(releasePublication)
+	if err := <-startupResult; err != nil {
+		t.Fatalf("first startup publication failed: %v", err)
+	}
+	if err := <-resetResult; err != nil {
+		t.Fatalf("reset publication failed: %v", err)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents) != "reset-hash" {
+		t.Fatalf("password contents = %q, want recovered password", contents)
 	}
 }
 

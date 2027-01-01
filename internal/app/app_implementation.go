@@ -39,6 +39,48 @@ type appImplementation struct {
 
 var _ AppInterface = (*appImplementation)(nil)
 
+// MigrateDatabase opens the configured database and runs the schema migrations
+// needed by NodeRun's entity store. It is intended for one-off upgrades with
+// an owner account when the runtime database account cannot execute DDL.
+func MigrateDatabase(cfg config.ConfigInterface) error {
+	if cfg == nil {
+		return errors.New("cfg is nil")
+	}
+	neatDB, err := databaseOpen(cfg)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer func() { _ = neatDB.Close() }()
+	db, err := neatDB.DB()
+	if err != nil {
+		return fmt.Errorf("database handle: %w", err)
+	}
+
+	tablePrefix := ""
+	if conn := cfg.GetDatabaseConnectionByName(cfg.GetDatabaseDefaultConnection()); conn != nil {
+		tablePrefix = conn.GetPrefix()
+	}
+	_, err = entitystore.NewStore(entitystore.NewStoreOptions{
+		DB:                 db,
+		EntityTableName:    tablePrefix + "entity",
+		AttributeTableName: tablePrefix + "attribute",
+		AutomigrateEnabled: true,
+		DebugEnabled:       cfg.GetAppDebug(),
+	})
+	if err != nil {
+		return fmt.Errorf("run database migrations: %w", err)
+	}
+	return nil
+}
+
+func entityStoreError(err error) error {
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "alter") && (strings.Contains(message, "denied") || strings.Contains(message, "privilege")) {
+		return fmt.Errorf("entity store migration: %w; run `noderun migrate-database` once with a database owner account, using the same database settings and DB_PREFIX, then restart NodeRun", err)
+	}
+	return fmt.Errorf("entity store: %w", err)
+}
+
 // New constructs the application and wires the database, workflow store,
 // execution engine, and admin UI together.
 func New(cfg config.ConfigInterface) (AppInterface, error) {
@@ -86,7 +128,7 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	})
 	if err != nil {
 		_ = neatDB.Close()
-		return nil, fmt.Errorf("entity store: %w", err)
+		return nil, entityStoreError(err)
 	}
 	nodeStore, err := nodestore.NewStore(nodestore.NewStoreOptions{
 		EntityStore:          entityStore,

@@ -150,6 +150,20 @@ noderun
 
 When `DB_DSN` is unset for MySQL or MariaDB, `DB_SSL_MODE` is translated to the driver's TLS setting. The MySQL/MariaDB default `verify-full` requires verified TLS. Use `require` for encryption without certificate verification, or `disable` only on trusted networks. PostgreSQL keeps its historical `require` default unless `DB_SSL_MODE` is set explicitly.
 
+Schema migrations normally run at startup. If the runtime MySQL/MariaDB or PostgreSQL account is intentionally restricted and cannot execute DDL, run the one-off migration command with an owner account before starting or upgrading NodeRun:
+
+```bash
+DB_DRIVER=mysql \
+DB_HOST=127.0.0.1 \
+DB_PORT=3306 \
+DB_DATABASE=noderun \
+DB_USERNAME=noderun_owner \
+DB_PASSWORD=owner-secret \
+noderun migrate-database
+```
+
+Use the same `DB_DSN`, connection settings, and `DB_PREFIX` as the runtime service. After the command completes, restart NodeRun with the restricted runtime account.
+
 ## Data directory and backup
 
 The data directory contains the SQLite database (when SQLite is used), the generated credential encryption key, and the admin password hash. Stop NodeRun before copying a live SQLite database, or use SQLite-aware backup tooling.
