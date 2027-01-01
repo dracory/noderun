@@ -6,12 +6,12 @@ performed 2026-01-01. Each file is a self-contained implementation task.
 
 Completed tasks are removed from this directory once shipped — they remain
 in git history. So far: **01** public flow endpoints (nodeadmin v0.34.1
-`PublicEndpoints()` seam + auth-challenge hardening, PR #11) and **02**
-nodebase contrib packs (PR #12), both 2027-01-01.
+`PublicEndpoints()` seam + auth-challenge hardening, PR #11), **02**
+nodebase contrib packs (PR #12), and **03** `global.base_url` seeding
+(PR #13) — all 2027-01-01.
 
 | # | Task | Priority | Theme |
 |---|------|----------|-------|
-| 03 | [Set `global.base_url` from `APP_URL`](03-global-base-url.md) | P1 | API + ordering verified — must run after `nodeadmin.New` or the value lands in the replaced memory store |
 | 04 | [Engine safety knobs](04-engine-safety-knobs.md) | P1 | `AllowExec`/`AllowOSEnv`/`MaxSteps` already safe by default — the one real exposure is unrestricted `FileRoot` |
 | 05 | [Credential keyring rotation](05-credential-keyring-audit.md) | P1 | plaintext audit + rotation primitives already exist in nodestore — remaining work is keyring config + `rotate-credentials` CLI plumbing; downstream of 08 |
 | 06 | [Declarative Go workflows CLI](06-declarative-workflows-cli.md) | P2 | editor "Export as Go" already ships in nodeadmin — remaining gap is offline CLI (export/diff; materialize deferred) |
@@ -27,14 +27,12 @@ discovery order. Implement in this order instead:
 | Order | Task(s) | Why this position |
 |---|---|---|
 | 1 | **09** (decisions only) | Cheap — four product decisions, no code. Now more urgent, not less: task 01 shipped without waiting, so plaintext/cookie/deadline questions are live production behavior, not hypotheticals. |
-| 2 | **03** | Independent quick win; can land any time. |
-| 3 | **08** (remainder) | P0 architectural foundation — credential-key fail-closed + lazy data dir. Reshapes 05 and interacts with 04's FileRoot default; must precede both. |
-| 4 | **04** | After 08 so the FileRoot/data-dir coupling question is already resolved. |
-| 5 | **05** | Downstream of 08 per its rebase section — rotation command prints env config in the env-only model. |
-| 6 | **07, 06** | Feature work, independent of the security line. 07 first (operator-facing backup/docs, migration audience), then 06; they share `nodestore` conversion code so keep them adjacent. |
+| 2 | **08** (remainder) | P0 architectural foundation — credential-key fail-closed + lazy data dir. Reshapes 05 and interacts with 04's FileRoot default; must precede both. |
+| 3 | **04** | After 08 so the FileRoot/data-dir coupling question is already resolved. |
+| 4 | **05** | Downstream of 08 per its rebase section — rotation command prints env config in the env-only model. |
+| 5 | **07, 06** | Feature work, independent of the security line. 07 first (operator-facing backup/docs, migration audience), then 06; they share `nodestore` conversion code so keep them adjacent. |
 
-Parallelizable: 03 with anything; 06/07 with the 04/05 line once 08
-is done.
+Parallelizable: 06/07 with the 04/05 line once 08 is done.
 
 ## Cross-cutting notes
 
