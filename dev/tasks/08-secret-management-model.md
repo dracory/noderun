@@ -118,17 +118,15 @@ The original problem survives for the **second** secret system only:
   noderunner v0.32.2). No action needed; kept here as a crossed-out
   record so the task history stays accurate.
 
-### 4. Rebase task 05
+### 4. Task 05 interaction (resolved)
 
-Task 05 (keyring rotation) assumes the file model. Once this task
-lands:
-
-- There is no `credentials.key` for `rotate-credentials` to write —
-  work item 3 changes to: perform the reseal, then print the exact env
-  config the operator must set (new key + keyring transition JSON with
-  the retired keyid).
-- `NODERUN_CREDENTIALS_KEYRING` as specified remains correct.
-- The rotation drill acceptance criterion stays valid end-to-end.
+Task 05 (keyring rotation) was implemented on 2027-01-01 before this
+task's remainder. The shipped `rotate-credentials` command already
+matches the env-only direction: it performs the reseal and prints the
+exact operator configuration instead of writing `credentials.key`.
+When the credential-key fail-closed work here lands, verify the legacy
+file fallback remains mirrored by rotation loading and update the
+rotation runbook if the deprecation window changes.
 
 ## Acceptance criteria
 
