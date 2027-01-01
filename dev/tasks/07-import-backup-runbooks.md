@@ -2,7 +2,7 @@
 
 Status: proposed (revised 2026-01-01 after nodeadmin source verification;
 re-verified 2027-01-01 at the bumped pins — `nodered.go` import/export in
-nodestore v0.33.1, editor import/export endpoints in nodeadmin v0.32.1;
+nodestore v0.34.0, editor import/export endpoints in nodeadmin v0.33.0;
 backup section updated post-f1409c4 for the removal of file-based admin
 credentials)
 Priority: P2 — onboarding + operability

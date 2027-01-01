@@ -1,10 +1,11 @@
 # Task 01 — Public flow endpoint surface for `listener:"main"` nodes
 
 Status: proposed (revised 2026-01-01 after source re-verification;
-re-verified 2027-01-01 against the bumped pins — nodeadmin v0.32.1,
-noderunner v0.32.2: the auth-first dispatch in `admin.ServeHTTP` is
-unchanged and no public-endpoint seam has been added upstream, so the
-analysis and proposed fix stand as written)
+re-verified 2027-01-01 against the bumped pins — nodeadmin v0.33.0,
+noderunner v0.34.0: the auth-first dispatch in `admin.ServeHTTP` is
+unchanged and no public-endpoint seam has been added upstream (checked
+`git grep -i publicendpoint v0.33.0`), so the analysis and proposed fix
+stand as written)
 Priority: P0 — blocks real webhook/API use cases
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01);
 revised after re-reading `nodeadmin`/`noderunner` internals.
