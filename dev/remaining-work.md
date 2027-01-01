@@ -7,16 +7,19 @@ NodeRun v1 stack merged. An unresolved thread does not always mean NodeRun has a
 bug: some findings require changes in the upstream Dracory libraries, and some are
 security or design tradeoffs that need an explicit product decision.
 
-The NodeRun-owned password initialization, multi-instance reconciliation,
-offline recovery, scoped IPv6 URL, and hard-link-free publication findings have
-been addressed. The MySQL TLS upstream finding is fixed in `neat` v0.69.0, and
+File-based admin credential setup and recovery were removed in favor of a
+provisioned bcrypt hash, eliminating the password-file initialization,
+multi-instance reconciliation, ownership, and hard-link publication findings.
+The scoped IPv6 URL finding has been addressed. The MySQL TLS upstream finding
+is fixed in `neat` v0.69.0, and
 terminal multi-segment wildcard HTTP trigger paths are rejected clearly at deploy
 time by `nodeadmin`'s endpoint router, PostgreSQL schema metadata follows wrapped
 connections' custom `search_path` in `neat` v0.70.0, and MySQL workflow templates use
-wide attribute storage with atomic workflow imports through `entitystore` v1.29.1 and
-`nodestore` v0.33.1. Endpoint router locks, deployment rollback,
+wide attribute storage with atomic workflow imports through `entitystore`
+v1.29.1 and `nodestore` v0.33.1. Endpoint router locks, deployment rollback,
 inactive-webhook fallback responses, and lease reconciliation are fixed through
-`nodeadmin` v0.32.1 and `noderunner` v0.32.2. Those completed entries are no longer tracked here.
+`nodeadmin` v0.32.1 and `noderunner` v0.32.2. Those completed entries are no
+longer tracked here.
 
 ## 1. Decide policy before changing code
 
@@ -110,9 +113,8 @@ up the complete data directory, including `credentials.key`, or provide a stable
 `NODERUN_CREDENTIALS_KEY`. The README already documents the data-directory backup
 requirement.
 
-Possible small improvement: surface the same warning during first-run setup or in
-the admin settings page, but do not weaken encryption-at-rest to make migration
-easier.
+Possible small improvement: surface the same warning in the admin settings
+page, but do not weaken encryption-at-rest to make migration easier.
 
 ## Suggested implementation order
 

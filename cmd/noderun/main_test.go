@@ -26,8 +26,7 @@ func TestVersionCommand(t *testing.T) {
 	}
 }
 
-func TestResetPasswordCommandReadsPipedPassword(t *testing.T) {
-	dir := t.TempDir()
+func TestHashPasswordCommandReadsPipedPassword(t *testing.T) {
 	input, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -41,19 +40,24 @@ func TestResetPasswordCommandReadsPipedPassword(t *testing.T) {
 	defer func() { _ = input.Close() }()
 
 	var stdout, stderr bytes.Buffer
-	code := runCLI([]string{"reset-password", "--data-dir", dir}, input, &stdout, &stderr)
+	code := runCLI([]string{"hash-password"}, input, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr %s", code, stderr.String())
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "admin-password"))
-	if err != nil {
-		t.Fatal(err)
+	hash := bytes.TrimSpace(stdout.Bytes())
+	if err := bcrypt.CompareHashAndPassword(hash, []byte("new-test-password")); err != nil {
+		t.Fatalf("output is not a bcrypt hash for the password: %v", err)
 	}
-	if err := bcrypt.CompareHashAndPassword(bytes.TrimSpace(raw), []byte("new-test-password")); err != nil {
-		t.Fatalf("stored hash does not match password: %v", err)
+}
+
+func TestResetPasswordCommandDirectsToHashPassword(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"reset-password"}, nil, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
 	}
-	if !strings.Contains(stdout.String(), "restart NodeRun") {
-		t.Fatalf("unexpected stdout %q", stdout.String())
+	if !strings.Contains(stderr.String(), "hash-password") || !strings.Contains(stderr.String(), "NODERUN_ADMIN_PASSWORD_HASH") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 
@@ -89,33 +93,6 @@ func TestUnknownCommandIsUsageError(t *testing.T) {
 	}
 }
 
-func TestResetPasswordRejectsEnvironmentHashOverride(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("old-password"), bcrypt.DefaultCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("NODERUN_ADMIN_PASSWORD_HASH", string(hash))
-	input, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = writer.WriteString("new-test-password\n")
-	_ = writer.Close()
-	defer func() { _ = input.Close() }()
-	dir := t.TempDir()
-	var stdout, stderr bytes.Buffer
-	code := runCLI([]string{"reset-password", "--data-dir", dir}, input, &stdout, &stderr)
-	if code == 0 {
-		t.Fatal("reset-password succeeded despite environment hash override")
-	}
-	if !strings.Contains(stderr.String(), "NODERUN_ADMIN_PASSWORD_HASH") {
-		t.Fatalf("stderr = %q", stderr.String())
-	}
-	if _, err := os.Stat(filepath.Join(dir, "admin-password")); !os.IsNotExist(err) {
-		t.Fatalf("password file should not be written, stat error %v", err)
-	}
-}
-
 func TestResolveDataDirDecodesEnvironmentValue(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "node run data")
 	encoded := base64.URLEncoding.EncodeToString([]byte(dir))
@@ -127,7 +104,7 @@ func TestResolveDataDirDecodesEnvironmentValue(t *testing.T) {
 
 func TestHelpExitsSuccessfully(t *testing.T) {
 	for _, args := range [][]string{
-		{"reset-password", "--help"},
+		{"hash-password", "--help"},
 		{"migrate-database", "--help"},
 		{"--port", "8081", "--help"},
 	} {
@@ -176,40 +153,6 @@ func TestBoundPortPreservesExplicitURL(t *testing.T) {
 	}
 	if cfg.GetAppUrl() != "https://flows.example.com" {
 		t.Fatalf("AppUrl = %q, want explicit URL", cfg.GetAppUrl())
-	}
-}
-
-func TestResetPasswordRejectsEmptyConfiguredDataDir(t *testing.T) {
-	for _, tt := range []struct {
-		name  string
-		value string
-	}{
-		{name: "whitespace", value: " "},
-		{name: "encoded empty", value: "base64:"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", t.TempDir())
-			t.Setenv(config.KEY_DATA_DIR, tt.value)
-			input, writer, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, _ = writer.WriteString("new-test-password\n")
-			_ = writer.Close()
-			defer func() { _ = input.Close() }()
-
-			var stdout, stderr bytes.Buffer
-			code := runCLI([]string{"reset-password"}, input, &stdout, &stderr)
-			if code == 0 {
-				t.Fatal("reset-password succeeded with an empty configured data directory")
-			}
-			if !strings.Contains(stderr.String(), "data directory is empty") {
-				t.Fatalf("stderr = %q, want empty data directory error", stderr.String())
-			}
-			if _, err := os.Stat(filepath.Join(config.DefaultDataDir(), "admin-password")); !os.IsNotExist(err) {
-				t.Fatalf("default installation password was modified or created: %v", err)
-			}
-		})
 	}
 }
 

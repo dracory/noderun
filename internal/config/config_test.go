@@ -172,7 +172,7 @@ func TestNewFromEnvPostgresMissingConnectionDetails(t *testing.T) {
 	}
 }
 
-func TestNewFromEnvPreservesInitialPasswordWhitespace(t *testing.T) {
+func TestNewFromEnvPreservesLegacyAdminPasswordWhitespace(t *testing.T) {
 	clearConfigEnv(t)
 	t.Setenv(KEY_ADMIN_PASSWORD, " secret passphrase ")
 	cfg, err := NewFromEnv()

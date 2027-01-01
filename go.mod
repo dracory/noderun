@@ -11,7 +11,6 @@ require (
 	github.com/dracory/nodestore v0.33.1
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
-	github.com/gofrs/flock v0.13.2
 	github.com/lib/pq v1.12.3
 	github.com/tursodatabase/libsql-client-go v0.0.0-20260528064733-9d5d30a29a60
 	golang.org/x/crypto v0.62.0

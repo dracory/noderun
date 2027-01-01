@@ -108,8 +108,6 @@ func routes(app app.AppInterface) []rtr.RouteInterface {
 	return []rtr.RouteInterface{
 		rtr.Get(auth.LoginPath, authManager.LoginHandler),
 		rtr.Post(auth.LoginPath, authManager.LoginHandler),
-		rtr.Get(auth.SetupPath, authManager.SetupHandler),
-		rtr.Post(auth.SetupPath, authManager.SetupHandler),
 		rtr.NewRoute().SetPath(auth.LogoutPath).SetHandler(authManager.LogoutHandler),
 		rtr.NewRoute().SetPath("/*").SetHandler(admin.ServeHTTP),
 	}

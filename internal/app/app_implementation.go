@@ -46,8 +46,10 @@ func MigrateDatabase(cfg config.ConfigInterface) error {
 	if cfg == nil {
 		return errors.New("cfg is nil")
 	}
-	if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
-		return fmt.Errorf("create data directory: %w", err)
+	if migrationUsesLocalDataDir(cfg) {
+		if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
+			return fmt.Errorf("create data directory: %w", err)
+		}
 	}
 	neatDB, err := databaseOpen(cfg)
 	if err != nil {
@@ -76,6 +78,11 @@ func MigrateDatabase(cfg config.ConfigInterface) error {
 	return nil
 }
 
+func migrationUsesLocalDataDir(cfg config.ConfigInterface) bool {
+	conn := cfg.GetDatabaseConnectionByName(cfg.GetDatabaseDefaultConnection())
+	return conn != nil && conn.GetDriver() == "sqlite" && conn.GetDatabase() != ":memory:"
+}
+
 func entityStoreError(err error) error {
 	message := strings.ToLower(err.Error())
 	if strings.Contains(message, "alter") && (strings.Contains(message, "denied") || strings.Contains(message, "privilege")) {
@@ -89,6 +96,9 @@ func entityStoreError(err error) error {
 func New(cfg config.ConfigInterface) (AppInterface, error) {
 	if cfg == nil {
 		return nil, errors.New("cfg is nil")
+	}
+	if cfg.GetAdminPassword() != "" {
+		return nil, errors.New("NODERUN_ADMIN_PASSWORD is no longer supported; run `noderun hash-password` and configure NODERUN_ADMIN_PASSWORD_HASH instead")
 	}
 	if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
@@ -145,25 +155,15 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	}
 
 	authManager, err := auth.NewManager(auth.Options{
-		DataDir:         cfg.GetDataDir(),
-		PasswordHash:    cfg.GetAdminPasswordHash(),
-		InitialPassword: cfg.GetAdminPassword(),
-		SecureCookies:   strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.GetAppUrl())), "https://"),
-		TrustProxy:      cfg.GetTrustProxy(),
-		CookieName:      auth.SessionCookieName(cfg.GetAppUrl()),
+		PasswordHash:  cfg.GetAdminPasswordHash(),
+		SecureCookies: strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.GetAppUrl())), "https://"),
+		TrustProxy:    cfg.GetTrustProxy(),
+		CookieName:    auth.SessionCookieName(cfg.GetAppUrl()),
 	})
 	if err != nil {
 		_ = neatDB.Close()
 		return nil, err
 	}
-	if !authManager.PasswordConfigured() && !auth.IsLoopbackHost(cfg.GetAppHost()) {
-		_ = neatDB.Close()
-		return nil, fmt.Errorf("refusing to listen on non-loopback host %q before an admin password is set; set NODERUN_ADMIN_PASSWORD, NODERUN_ADMIN_PASSWORD_HASH, or run noderun reset-password", cfg.GetAppHost())
-	}
-	if !authManager.PasswordConfigured() {
-		logger.Info("admin setup required", "setup_path", auth.SetupPath, "setup_token_file", authManager.SetupTokenPath())
-	}
-
 	engine := noderunner.NewWorkflowEngine()
 	engine.RunnerID = instanceRunnerID(cfg)
 	engine.RunnerVersion = config.Version

@@ -2,7 +2,6 @@ package auth
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,15 +9,9 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
-	"sync"
 	"testing"
-
-	"github.com/gofrs/flock"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -26,9 +19,12 @@ import (
 
 const testPassword = "correct-horse"
 
+// Generated for testPassword with bcrypt.DefaultCost.
+const testPasswordHash = "$2a$10$R6UU6BJisN4V0hbvvT5PSuW5u/wCbPxeKi6u29.AxBpa2ohNwbaqO"
+
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
-	m, err := NewManager(Options{DataDir: t.TempDir(), InitialPassword: testPassword})
+	m, err := NewManager(Options{PasswordHash: testPasswordHash})
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
@@ -131,30 +127,6 @@ func TestLoginRateLimit(t *testing.T) {
 	}
 }
 
-func TestPasswordFileIsOwnerOnlyAndHashIsBcrypt(t *testing.T) {
-	dir := t.TempDir()
-	_, err := NewManager(Options{DataDir: dir, InitialPassword: testPassword})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, passwordFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(string(raw), "$2") {
-		t.Fatalf("password file does not contain a bcrypt hash")
-	}
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(filepath.Join(dir, passwordFile))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Mode().Perm() != 0o600 {
-			t.Fatalf("password permissions = %o, want 600", info.Mode().Perm())
-		}
-	}
-}
-
 func TestIsLoopbackHost(t *testing.T) {
 	t.Parallel()
 	for _, host := range []string{"127.0.0.1", "::1", "localhost"} {
@@ -166,82 +138,6 @@ func TestIsLoopbackHost(t *testing.T) {
 		if IsLoopbackHost(host) {
 			t.Errorf("%s should not be loopback", host)
 		}
-	}
-}
-
-func TestSetupRequiresOwnerOnlyTokenAndRemovesIt(t *testing.T) {
-	dir := t.TempDir()
-	m, err := NewManager(Options{DataDir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tokenPath := filepath.Join(dir, setupTokenFile)
-	raw, err := os.ReadFile(tokenPath)
-	if err != nil {
-		t.Fatalf("setup token was not created: %v", err)
-	}
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(tokenPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Mode().Perm() != 0o600 {
-			t.Fatalf("setup token permissions = %o, want 600", info.Mode().Perm())
-		}
-	}
-
-	server := httptest.NewServer(http.HandlerFunc(m.SetupHandler))
-	defer server.Close()
-	jar, _ := cookiejar.New(nil)
-	client := server.Client()
-	client.Jar = jar
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Get(server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	match := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindSubmatch(body)
-	if len(match) != 2 {
-		t.Fatalf("setup form missing csrf token: %s", body)
-	}
-	csrf := string(match[1])
-
-	resp, err = client.PostForm(server.URL, url.Values{
-		"csrf_token": {csrf},
-		"password":   {"first-password"},
-		"confirm":    {"first-password"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("setup without token status = %d, want 403", resp.StatusCode)
-	}
-
-	resp, err = client.PostForm(server.URL, url.Values{
-		"csrf_token":  {csrf},
-		"password":    {"first-password"},
-		"confirm":     {"first-password"},
-		"setup_token": {strings.TrimSpace(string(raw))},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("setup with token status = %d, want 303", resp.StatusCode)
-	}
-	if !m.PasswordConfigured() {
-		t.Fatal("password is not configured after setup")
-	}
-	if _, err := os.Stat(tokenPath); !os.IsNotExist(err) {
-		t.Fatalf("setup token still exists after setup: %v", err)
 	}
 }
 
@@ -326,19 +222,6 @@ func TestLogoutRequiresPostAndCSRF(t *testing.T) {
 	}
 }
 
-func TestUnauthorizedBeforeSetupReturns401ForAPI(t *testing.T) {
-	m, err := NewManager(Options{DataDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/workflow-fetch-all", nil)
-	rec := httptest.NewRecorder()
-	m.Unauthorized(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("API status before setup = %d, want 401", rec.Code)
-	}
-}
-
 func TestSessionStoreIsBounded(t *testing.T) {
 	m := newTestManager(t)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -399,19 +282,18 @@ func TestTruncatedBcryptHashIsRejected(t *testing.T) {
 	if len(hash) != 60 {
 		t.Fatalf("bcrypt hash length = %d, want 60", len(hash))
 	}
-	if _, err := NewManager(Options{DataDir: t.TempDir(), PasswordHash: string(hash)}); err != nil {
+	if _, err := NewManager(Options{PasswordHash: string(hash)}); err != nil {
 		t.Fatalf("valid bcrypt hash rejected: %v", err)
 	}
-	if _, err := NewManager(Options{DataDir: t.TempDir(), PasswordHash: string(hash[:len(hash)-1])}); err == nil {
+	if _, err := NewManager(Options{PasswordHash: string(hash[:len(hash)-1])}); err == nil {
 		t.Fatal("truncated bcrypt hash accepted")
 	}
 
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, passwordFile), hash[:len(hash)-1], 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := NewManager(Options{DataDir: dir}); err == nil {
-		t.Fatal("truncated stored bcrypt hash accepted")
+}
+
+func TestPasswordHashIsRequired(t *testing.T) {
+	if _, err := NewManager(Options{}); err == nil {
+		t.Fatal("empty admin password hash accepted")
 	}
 }
 
@@ -507,29 +389,6 @@ func TestWantsHTMLRequiresExplicitHTMLAccept(t *testing.T) {
 	}
 }
 
-func TestExistingSetupTokenPermissionsAreTightened(t *testing.T) {
-	dataDir := t.TempDir()
-	token := strings.Repeat("a", 64)
-	path := filepath.Join(dataDir, setupTokenFile)
-	if err := os.WriteFile(path, []byte(token), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m, err := NewManager(Options{DataDir: dataDir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !m.validSetupToken(token) {
-		t.Fatal("existing setup token was not preserved")
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("setup token mode = %o, want 600", got)
-	}
-}
-
 func TestFailedLoginClientRecordsAreBounded(t *testing.T) {
 	m := newTestManager(t)
 	for i := 0; i < maxAttemptClients+25; i++ {
@@ -558,13 +417,6 @@ func TestBcryptHashValidationRejectsInvalidPayloadCharacters(t *testing.T) {
 	}
 }
 
-func TestResetPasswordRejectsNewlines(t *testing.T) {
-	m := newTestManager(t)
-	if err := m.ResetPassword("password-with-newline\n"); err == nil {
-		t.Fatal("password containing newline accepted")
-	}
-}
-
 func TestSessionCookieUsesStrictSameSite(t *testing.T) {
 	m := newTestManager(t)
 	server := httptest.NewServer(http.HandlerFunc(m.LoginHandler))
@@ -584,33 +436,6 @@ func TestSessionCookieUsesStrictSameSite(t *testing.T) {
 	_ = resp.Body.Close()
 	if !strings.Contains(resp.Header.Get("Set-Cookie"), "SameSite=Strict") {
 		t.Fatalf("Set-Cookie = %q, want SameSite=Strict", resp.Header.Get("Set-Cookie"))
-	}
-}
-
-func TestInitializePasswordDoesNotClobberExistingCredential(t *testing.T) {
-	m, err := NewManager(Options{DataDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	existing, err := bcrypt.GenerateFromPassword([]byte("existing-password"), bcrypt.DefaultCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(m.passwordPath(), existing, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.initializePassword("replacement-password"); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("initializePassword error = %v, want os.ErrExist", err)
-	}
-	contents, err := os.ReadFile(m.passwordPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(contents) != string(existing) {
-		t.Fatalf("password file = %q, want existing credential", contents)
-	}
-	if !m.PasswordConfigured() {
-		t.Fatal("existing credential was not adopted")
 	}
 }
 
@@ -665,175 +490,5 @@ func TestAuthenticatedLoginPostPreservesFormDestination(t *testing.T) {
 	m.LoginHandler(rec, req)
 	if location := rec.Header().Get("Location"); location != "/dashboard?tab=flows" {
 		t.Fatalf("Location = %q, want form destination", location)
-	}
-}
-
-func TestLosingInitialPasswordPublisherAdoptsWinningHash(t *testing.T) {
-	dir := t.TempDir()
-	winner, err := NewManager(Options{DataDir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	loser, err := NewManager(Options{DataDir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := winner.initializePassword("winner-password"); err != nil {
-		t.Fatal(err)
-	}
-	if err := loser.initializePassword("loser-password"); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("losing initializePassword error = %v, want os.ErrExist", err)
-	}
-	if !loser.PasswordConfigured() {
-		t.Fatal("losing manager did not adopt the persisted password")
-	}
-	managerHash := func(m *Manager) string {
-		m.mu.RLock()
-		defer m.mu.RUnlock()
-		return m.passwordHash
-	}
-	if managerHash(winner) != managerHash(loser) {
-		t.Fatal("managers sharing one data directory use different password hashes")
-	}
-	locked, ok := loser.verifyLogin("127.0.0.1", "winner-password")
-	if locked || !ok {
-		t.Fatalf("winner password rejected by losing manager (locked=%v ok=%v)", locked, ok)
-	}
-}
-
-func TestUnconfiguredSetupReconcilesPasswordCreatedByAnotherInstance(t *testing.T) {
-	dir := t.TempDir()
-	first, err := NewManager(Options{DataDir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := NewManager(Options{DataDir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := first.initializePassword("shared-password"); err != nil {
-		t.Fatal(err)
-	}
-
-	recorder := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, SetupPath, nil)
-	second.SetupHandler(recorder, req)
-	if recorder.Code != http.StatusSeeOther {
-		t.Fatalf("setup status = %d, want redirect to login", recorder.Code)
-	}
-	if location := recorder.Header().Get("Location"); location != LoginPath {
-		t.Fatalf("setup redirect = %q, want %q", location, LoginPath)
-	}
-	if !second.PasswordConfigured() {
-		t.Fatal("second instance did not adopt the persisted password")
-	}
-
-	recorder = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, LoginPath, nil)
-	second.LoginHandler(recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("login status = %d, want the login form instead of a setup redirect", recorder.Code)
-	}
-}
-
-func TestWriteFileAtomicOnceFallsBackWhenHardLinksFail(t *testing.T) {
-	oldLinkFile := linkFile
-	linkFile = func(_, _ string) error { return errors.New("hard links unsupported") }
-	defer func() { linkFile = oldLinkFile }()
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, passwordFile)
-	first := []byte("first-hash")
-	second := []byte("second-hash")
-	results := make(chan error, 2)
-	go func() { results <- writeFileAtomicOnce(path, first, 0o600) }()
-	go func() { results <- writeFileAtomicOnce(path, second, 0o600) }()
-	exists := 0
-	for i := 0; i < 2; i++ {
-		err := <-results
-		if errors.Is(err, os.ErrExist) {
-			exists++
-			continue
-		}
-		if err != nil {
-			t.Fatalf("writeFileAtomicOnce fallback failed: %v", err)
-		}
-	}
-	if exists != 1 {
-		t.Fatalf("os.ErrExist results = %d, want exactly one losing publisher", exists)
-	}
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(contents) != string(first) && string(contents) != string(second) {
-		t.Fatalf("password contents = %q, want one complete candidate", contents)
-	}
-	probe := flock.New(path + ".init-flock")
-	locked, err := probe.TryLock()
-	if err != nil || !locked {
-		t.Fatalf("initialization file lock was not released after publication: locked=%v err=%v", locked, err)
-	}
-	if err := probe.Unlock(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestResetWinsAgainstPausedFirstStartupPublication(t *testing.T) {
-	oldLinkFile := linkFile
-	defer func() { linkFile = oldLinkFile }()
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, passwordFile)
-	enteredPublication := make(chan struct{})
-	releasePublication := make(chan struct{})
-	var closeOnce sync.Once
-	linkFile = func(_, _ string) error {
-		closeOnce.Do(func() { close(enteredPublication) })
-		<-releasePublication
-		return errors.New("hard links unsupported")
-	}
-
-	startupResult := make(chan error, 1)
-	go func() {
-		startupResult <- writeFileAtomicOnce(path, []byte("startup-hash"), 0o600)
-	}()
-	<-enteredPublication
-
-	resetResult := make(chan error, 1)
-	go func() {
-		resetResult <- writeFileAtomic(path, []byte("reset-hash"), 0o600)
-	}()
-	select {
-	case err := <-resetResult:
-		close(releasePublication)
-		t.Fatalf("reset completed while first startup held the publication lock: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	close(releasePublication)
-	if err := <-startupResult; err != nil {
-		t.Fatalf("first startup publication failed: %v", err)
-	}
-	if err := <-resetResult; err != nil {
-		t.Fatalf("reset publication failed: %v", err)
-	}
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(contents) != "reset-hash" {
-		t.Fatalf("password contents = %q, want recovered password", contents)
-	}
-}
-
-func TestWriteFileAtomicOnceIgnoresLegacyLockDirectory(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, passwordFile)
-	if err := os.Mkdir(path+".init-lock", 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeFileAtomicOnce(path, []byte("hash"), 0o600); err != nil {
-		t.Fatalf("legacy lock directory blocked publication: %v", err)
 	}
 }
