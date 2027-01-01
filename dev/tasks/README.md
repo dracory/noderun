@@ -7,12 +7,24 @@ performed 2026-01-01. Each file is a self-contained implementation task.
 Completed tasks are removed from this directory once shipped — they remain
 in git history. So far: **01** public flow endpoints (nodeadmin v0.34.1
 `PublicEndpoints()` seam + auth-challenge hardening, PR #11), **02**
-nodebase contrib packs (PR #12), and **03** `global.base_url` seeding
-(PR #13) — all 2027-01-01.
+nodebase contrib packs (PR #12), **03** `global.base_url` seeding
+(PR #13), and **04** engine safety knobs (upstream three-state
+`FileAccessMode` in `nodebase`, deny-by-default file nodes, operator
+knobs `NODERUN_FILE_ROOT`/`NODERUN_FILE_ROOT_UNRESTRICTED`/
+`NODERUN_ALLOW_EXEC`/`NODERUN_MAX_STEPS`) — all 2027-01-01.
+
+**Follow-up owed on task 04:** NodeRun's `go.mod` currently pins
+nodebase/noderunner/nodeadmin to pseudo-versions (`v0.37.1-0.20270101…`)
+because no upstream release contains the `FileAccessMode` change yet.
+Once upstream releases are cut (v0.38.x or whatever the versions become),
+bump the pins to release tags — this is a deliberate, owner-approved
+deviation from the "release tags before merge" rule and should not
+linger indefinitely. Also outstanding: the kuikie prototype consumes
+these libraries and relied on empty-root-means-unrestricted; its
+deployments must opt in explicitly when it next upgrades.
 
 | # | Task | Priority | Theme |
 |---|------|----------|-------|
-| 04 | [Engine safety knobs](04-engine-safety-knobs.md) | P1 | **decision recorded 2027-01-01: unset FileRoot = no filesystem access at all** — requires upstream `nodebase`/`noderunner` three-state semantic first; rest is operator-configurable limits |
 | 05 | [Credential keyring rotation](05-credential-keyring-audit.md) | P1 | plaintext audit + rotation primitives already exist in nodestore — remaining work is keyring config + `rotate-credentials` CLI plumbing; downstream of 08 |
 | 06 | [Declarative Go workflows CLI](06-declarative-workflows-cli.md) | P2 | editor "Export as Go" already ships in nodeadmin — remaining gap is offline CLI (export/diff; materialize deferred) |
 | 07 | [Import/export CLI, backup, runbooks](07-import-backup-runbooks.md) | P2 | editor Node-RED import/export already exists — remaining gaps are offline CLI, `noderun backup` (VACUUM INTO), and a `docs/` directory |
@@ -27,12 +39,11 @@ discovery order. Implement in this order instead:
 | Order | Task(s) | Why this position |
 |---|---|---|
 | 1 | **09** (decisions only) | Cheap — four product decisions, no code. Now more urgent, not less: task 01 shipped without waiting, so plaintext/cookie/deadline questions are live production behavior, not hypotheticals. |
-| 2 | **08** (remainder) | P0 architectural foundation — credential-key fail-closed + lazy data dir. Reshapes 05 and interacts with 04's FileRoot default; must precede both. |
-| 3 | **04** | After 08 so the FileRoot/data-dir coupling question is already resolved. |
-| 4 | **05** | Downstream of 08 per its rebase section — rotation command prints env config in the env-only model. |
-| 5 | **07, 06** | Feature work, independent of the security line. 07 first (operator-facing backup/docs, migration audience), then 06; they share `nodestore` conversion code so keep them adjacent. |
+| 2 | **08** (remainder) | P0 architectural foundation — credential-key fail-closed + lazy data dir. Reshapes 05; must precede it. |
+| 3 | **05** | Downstream of 08 per its rebase section — rotation command prints env config in the env-only model. |
+| 4 | **07, 06** | Feature work, independent of the security line. 07 first (operator-facing backup/docs, migration audience), then 06; they share `nodestore` conversion code so keep them adjacent. |
 
-Parallelizable: 06/07 with the 04/05 line once 08 is done.
+Parallelizable: 06/07 with 05 once 08 is done.
 
 ## Cross-cutting notes
 
