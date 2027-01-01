@@ -159,6 +159,22 @@ func TestProductionServerUsesConfiguredReadTimeout(t *testing.T) {
 	}
 }
 
+func TestProductionServerCapsHeaderTimeoutAtShortReadTimeout(t *testing.T) {
+	t.Setenv(config.KEY_DATA_DIR, t.TempDir())
+	t.Setenv(config.KEY_HTTP_READ_TIMEOUT_SECONDS, "1")
+	cfg, err := config.NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newHTTPServer(cfg, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), nil)
+	if server.ReadTimeout != time.Second {
+		t.Fatalf("ReadTimeout = %s, want 1s", server.ReadTimeout)
+	}
+	if server.ReadHeaderTimeout != time.Second {
+		t.Fatalf("ReadHeaderTimeout = %s, want 1s", server.ReadHeaderTimeout)
+	}
+}
+
 func TestBoundPortUpdatesDerivedURL(t *testing.T) {
 	t.Setenv(config.KEY_APP_URL, "")
 	t.Setenv(config.KEY_DATA_DIR, t.TempDir())

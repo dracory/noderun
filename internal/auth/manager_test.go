@@ -145,6 +145,22 @@ func TestAuthenticateNodeRequestAcceptsTrustedForwardedHTTPS(t *testing.T) {
 	}
 }
 
+func TestAuthenticateNodeRequestTrustedProxyFrontendPlaintextWinsOverBackendTLS(t *testing.T) {
+	m := newTestManager(t)
+	m.trustProxy = true
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.RemoteAddr = "192.0.2.10:43210"
+	req.TLS = &tls.ConnectionState{}
+	req.Header.Set("X-Forwarded-Proto", "http")
+	req.SetBasicAuth("admin", testPassword)
+	if user, ok := m.AuthenticateNodeRequest(req); ok {
+		t.Fatalf("frontend-plaintext reencrypted AuthenticateNodeRequest = (%q, true), want false", user)
+	}
+	if m.HTTPAuthChallengeAllowed(req) {
+		t.Fatal("frontend-plaintext reencrypted transport must not allow a Basic challenge")
+	}
+}
+
 func TestAuthenticateNodeRequestRejectsBadBasicCredentials(t *testing.T) {
 	m := newTestManager(t)
 	for _, credentials := range [][2]string{

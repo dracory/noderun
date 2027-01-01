@@ -194,6 +194,33 @@ func TestPublicFlowEndpointEncodedURLWildcard(t *testing.T) {
 	}
 }
 
+func TestPublicFlowEndpointEncodedLoginPathStaysInWildcard(t *testing.T) {
+	a := newTestApp(t)
+	defer func() { _ = a.Close() }()
+	deployHTTPTriggerFlow(t, a, "wf-encoded-login-endpoint", "/:resource")
+
+	server := httptest.NewServer(Router(a))
+	defer server.Close()
+
+	resp, err := server.Client().Get(server.URL + "/api%2Fauth%2Flogin")
+	if err != nil {
+		t.Fatalf("GET encoded login endpoint failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("encoded login endpoint status = %d, want flow 200", resp.StatusCode)
+	}
+	var body struct {
+		Params map[string]string `json:"params"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode endpoint response: %v", err)
+	}
+	if got := body.Params["resource"]; got != "api/auth/login" {
+		t.Fatalf("resource param = %q, want api/auth/login", got)
+	}
+}
+
 func deploySubmitAuthFlow(t *testing.T, a app.AppInterface, workflowID, path string) {
 	t.Helper()
 	workflow := nodestore.NewWorkflow(workflowID).SetID(workflowID).SetNodes([]nodestore.NodeInterface{

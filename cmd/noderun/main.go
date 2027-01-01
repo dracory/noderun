@@ -198,10 +198,15 @@ func useBoundPortInDerivedURL(cfg config.ConfigInterface, listener net.Listener)
 }
 
 func newHTTPServer(cfg config.ConfigInterface, handler http.Handler, tlsConfig *tls.Config) *http.Server {
+	readTimeout := time.Duration(cfg.GetHTTPReadTimeoutSeconds()) * time.Second
+	readHeaderTimeout := 5 * time.Second
+	if readTimeout > 0 && readTimeout < readHeaderTimeout {
+		readHeaderTimeout = readTimeout
+	}
 	return &http.Server{
 		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       time.Duration(cfg.GetHTTPReadTimeoutSeconds()) * time.Second,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
 		TLSConfig:         tlsConfig,
 	}
 }

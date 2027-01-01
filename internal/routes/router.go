@@ -3,6 +3,7 @@ package routes
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -102,11 +103,46 @@ func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 	return middlewares
 }
 
+func escapedRequestSegments(r *http.Request) []string {
+	rawSegments := strings.Split(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	segments := make([]string, len(rawSegments))
+	for i, raw := range rawSegments {
+		decoded, err := url.PathUnescape(raw)
+		if err != nil {
+			decoded = raw
+		}
+		segments[i] = decoded
+	}
+	return segments
+}
+
+func fixedEscapedPathMatches(r *http.Request, path string) bool {
+	want := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	got := escapedRequestSegments(r)
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func routes(app app.AppInterface) []rtr.RouteInterface {
 	admin := app.GetNodeAdmin()
 	authManager := app.GetAuthManager()
 	publicEndpoints := admin.PublicEndpoints()
-	adminWithPublicEndpoints := func(w http.ResponseWriter, r *http.Request) {
+	rootHandler := func(w http.ResponseWriter, r *http.Request) {
+		if fixedEscapedPathMatches(r, auth.LoginPath) && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+			authManager.LoginHandler(w, r)
+			return
+		}
+		if fixedEscapedPathMatches(r, auth.LogoutPath) {
+			authManager.LogoutHandler(w, r)
+			return
+		}
 		if publicEndpoints.Matches(r) {
 			publicEndpoints.ServeHTTP(w, r)
 			return
@@ -114,10 +150,7 @@ func routes(app app.AppInterface) []rtr.RouteInterface {
 		admin.ServeHTTP(w, r)
 	}
 	return []rtr.RouteInterface{
-		rtr.Get(auth.LoginPath, authManager.LoginHandler),
-		rtr.Post(auth.LoginPath, authManager.LoginHandler),
-		rtr.NewRoute().SetPath(auth.LogoutPath).SetHandler(authManager.LogoutHandler),
-		rtr.NewRoute().SetPath("/*").SetHandler(adminWithPublicEndpoints),
+		rtr.NewRoute().SetPath("/*").SetHandler(rootHandler),
 	}
 }
 
