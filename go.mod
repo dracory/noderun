@@ -7,7 +7,7 @@ require (
 	github.com/dracory/env v1.4.0
 	github.com/dracory/envenc v1.5.0
 	github.com/dracory/neat v0.71.0
-	github.com/dracory/nodeadmin v0.34.2-0.20270101144925-efd9d935cf0d
+	github.com/dracory/nodeadmin v0.36.0
 	github.com/dracory/nodebase v0.34.1
 	github.com/dracory/noderunner v0.34.2-0.20270101144919-cb16dcdc2850
 	github.com/dracory/nodestore v0.36.0
