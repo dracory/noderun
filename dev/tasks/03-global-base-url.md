@@ -1,7 +1,8 @@
 # Task 03 — Set `global.base_url` engine context from `APP_URL`
 
-Status: in progress (re-verified 2027-01-01 at the current pin:
-`ResolvedContextStore` present in noderunner v0.37.0 — analysis stands)
+Status: implemented 2027-01-01 in <https://github.com/dracory/noderun/pull/13>
+(pending merge); re-verified at the current pin (`ResolvedContextStore` present
+in noderunner v0.37.0 — analysis stands)
 Priority: P1 — small change, unblocks imported flows that build absolute URLs
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01)
 
