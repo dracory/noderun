@@ -86,17 +86,6 @@ in the operating system's per-user data directory.
 `)
 }
 
-func resolveDataDir(flagValue string) string {
-	dracoryenv.Load(".env")
-	if flagValue != "" {
-		return flagValue
-	}
-	if os.Getenv(config.KEY_DATA_DIR) != "" {
-		return dracoryenv.GetString(config.KEY_DATA_DIR)
-	}
-	return config.DefaultDataDir()
-}
-
 func runHashPassword(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("hash-password", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -138,7 +127,7 @@ func runMigrateDatabase(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "migrate-database does not accept positional arguments\n")
 		return 2
 	}
-	cfg, err := config.NewFromEnv(config.Overrides{DataDir: resolveDataDir(*dataDirFlag)})
+	cfg, err := config.NewFromEnv(config.Overrides{DataDir: *dataDirFlag})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "noderun migrate-database:", err)
 		return 1

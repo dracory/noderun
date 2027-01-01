@@ -5,6 +5,7 @@ go 1.27.0
 require (
 	github.com/dracory/entitystore v1.29.1
 	github.com/dracory/env v1.4.0
+	github.com/dracory/envenc v1.5.0
 	github.com/dracory/neat v0.70.0
 	github.com/dracory/nodeadmin v0.32.1
 	github.com/dracory/noderunner v0.32.2
@@ -39,7 +40,6 @@ require (
 	github.com/dracory/cdn v1.13.0 // indirect
 	github.com/dracory/crypto v0.3.0 // indirect
 	github.com/dracory/dataobject v1.8.1 // indirect
-	github.com/dracory/envenc v1.5.0 // indirect
 	github.com/dracory/hb v1.88.0 // indirect
 	github.com/dracory/llm v1.10.0 // indirect
 	github.com/dracory/nodebase v0.32.1 // indirect

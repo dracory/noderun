@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,6 +28,27 @@ func TestNewRequiresPasswordHash(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "NODERUN_ADMIN_PASSWORD_HASH") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestNewRejectsMissingHashBeforeCreatingDataDir(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "missing-data-dir")
+	t.Setenv("NODERUN_DATA_DIR", dataDir)
+	t.Setenv("NODERUN_ADMIN_PASSWORD", "")
+	t.Setenv("NODERUN_ADMIN_PASSWORD_HASH", "")
+	t.Setenv("APP_ENV", "testing")
+	t.Setenv("DB_DRIVER", "sqlite")
+	t.Setenv("DB_DATABASE", filepath.Join(dataDir, "noderun.db"))
+	cfg, err := config.NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = New(cfg)
+	if err == nil || !strings.Contains(err.Error(), "NODERUN_ADMIN_PASSWORD_HASH") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, statErr := os.Stat(dataDir); !os.IsNotExist(statErr) {
+		t.Fatalf("invalid auth configuration created the data directory: %v", statErr)
 	}
 }
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
 	"net"
 	"net/url"
 	"os"
@@ -82,6 +81,42 @@ func TestMigrateDatabaseCommand(t *testing.T) {
 	}
 }
 
+func TestMigrateDatabaseRejectsMalformedEncodedDataDir(t *testing.T) {
+	root := t.TempDir()
+	oldWd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldWd); err != nil {
+			t.Errorf("restore working directory: %v", err)
+		}
+	})
+	t.Setenv(config.KEY_DATA_DIR, "base64:!")
+	t.Setenv(config.KEY_DEFAULT_DB_DRIVER, "sqlite")
+	t.Setenv(config.KEY_DEFAULT_DB_DATABASE, "")
+	t.Setenv(config.KEY_DEFAULT_DB_DSN, "")
+
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"migrate-database"}, nil, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1; stdout %q stderr %q", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "invalid base64 encoding") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("migration created files for the malformed data directory: %v", entries)
+	}
+}
+
 func TestUnknownCommandIsUsageError(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := runCLI([]string{"serve"}, nil, &stdout, &stderr)
@@ -90,15 +125,6 @@ func TestUnknownCommandIsUsageError(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "unknown command") {
 		t.Fatalf("stderr = %q", stderr.String())
-	}
-}
-
-func TestResolveDataDirDecodesEnvironmentValue(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "node run data")
-	encoded := base64.URLEncoding.EncodeToString([]byte(dir))
-	t.Setenv("NODERUN_DATA_DIR", "base64:"+encoded)
-	if got := resolveDataDir(""); got != dir {
-		t.Fatalf("resolveDataDir() = %q, want %q", got, dir)
 	}
 }
 

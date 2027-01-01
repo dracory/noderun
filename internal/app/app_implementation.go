@@ -100,6 +100,15 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	if cfg.GetAdminPassword() != "" {
 		return nil, errors.New("NODERUN_ADMIN_PASSWORD is no longer supported; run `noderun hash-password` and configure NODERUN_ADMIN_PASSWORD_HASH instead")
 	}
+	authManager, err := auth.NewManager(auth.Options{
+		PasswordHash:  cfg.GetAdminPasswordHash(),
+		SecureCookies: strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.GetAppUrl())), "https://"),
+		TrustProxy:    cfg.GetTrustProxy(),
+		CookieName:    auth.SessionCookieName(cfg.GetAppUrl()),
+	})
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
@@ -154,16 +163,6 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 		return nil, fmt.Errorf("node store: %w", err)
 	}
 
-	authManager, err := auth.NewManager(auth.Options{
-		PasswordHash:  cfg.GetAdminPasswordHash(),
-		SecureCookies: strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.GetAppUrl())), "https://"),
-		TrustProxy:    cfg.GetTrustProxy(),
-		CookieName:    auth.SessionCookieName(cfg.GetAppUrl()),
-	})
-	if err != nil {
-		_ = neatDB.Close()
-		return nil, err
-	}
 	engine := noderunner.NewWorkflowEngine()
 	engine.RunnerID = instanceRunnerID(cfg)
 	engine.RunnerVersion = config.Version

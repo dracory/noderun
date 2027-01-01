@@ -47,7 +47,7 @@ The container listens on all container interfaces so Docker can forward the loop
 ## First run
 
 ```bash
-printf 'new-secret-password\n' | noderun hash-password
+noderun hash-password
 NODERUN_ADMIN_PASSWORD_HASH='paste-the-generated-hash-here' noderun
 ```
 
@@ -75,10 +75,10 @@ Examples:
 ```bash
 noderun --port 9090
 noderun --data-dir /var/lib/noderun
-printf 'new-secret-password\n' | noderun hash-password
+noderun hash-password
 ```
 
-`hash-password` prints a bcrypt hash for a password read interactively or from the first stdin line. Put the output in `NODERUN_ADMIN_PASSWORD_HASH` and restart NodeRun. Do not pass passwords as command-line arguments.
+`hash-password` prints a bcrypt hash for a password read interactively or from the first stdin line. Prefer the interactive prompt so the plaintext password does not enter shell history. Put the output in `NODERUN_ADMIN_PASSWORD_HASH` and restart NodeRun. Do not pass passwords as command-line arguments.
 
 ## Configuration
 
