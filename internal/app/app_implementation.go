@@ -117,6 +117,11 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
+	credentialKeyring, err := parseCredentialKeyring(cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	neatDB, err := databaseOpen(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
@@ -132,16 +137,13 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 		_ = neatDB.Close()
 		return nil, err
 	}
-	cipher, err := nodestore.NewAESCredentialCipher(key)
+	cipher, err := newCredentialCipher(key, credentialKeyring)
 	if err != nil {
 		_ = neatDB.Close()
 		return nil, fmt.Errorf("credential cipher: %w", err)
 	}
 
-	tablePrefix := ""
-	if conn := cfg.GetDatabaseConnectionByName(cfg.GetDatabaseDefaultConnection()); conn != nil {
-		tablePrefix = conn.GetPrefix()
-	}
+	tablePrefix := credentialTablePrefix(cfg)
 
 	entityStore, err := entitystore.NewStore(entitystore.NewStoreOptions{
 		DB:                 db,

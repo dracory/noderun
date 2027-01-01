@@ -82,6 +82,7 @@ noderun [--host HOST] [--port PORT] [--data-dir DIR]
 noderun version
 noderun hash-password
 noderun migrate-database [--data-dir DIR]
+noderun rotate-credentials [--data-dir DIR] [--dry-run] [--new-key-env NAME | --new-key-file PATH | --new-key-stdin]
 ```
 
 Examples:
@@ -93,6 +94,8 @@ noderun hash-password
 ```
 
 `hash-password` prints a bcrypt hash for a password read interactively or from the first stdin line. Prefer the interactive prompt so the plaintext password does not enter shell history. Put the output in `NODERUN_ADMIN_PASSWORD_HASH` and restart NodeRun. Do not pass passwords as command-line arguments.
+
+`rotate-credentials` is an offline maintenance command: stop NodeRun before running it. The new credential key is read from `NODERUN_CREDENTIALS_NEW_KEY`, a named environment variable, an owner-only file, stdin, or a hidden interactive prompt — never from a positional command-line argument. `--dry-run` counts rows without rewriting them. A successful run prints replacement secret configuration for the operator; protect that output because it contains key material.
 
 ## Configuration
 
@@ -114,6 +117,7 @@ Configuration precedence is:
 | `APP_DEBUG` | `false` | Verbose application/database debugging |
 | `NODERUN_DATA_DIR` | OS user data directory | Data directory (`--data-dir` overrides) |
 | `NODERUN_CREDENTIALS_KEY` | generated locally | 32-byte credential key as hex, base64, or raw bytes |
+| `NODERUN_CREDENTIALS_KEYRING` | empty | JSON object of retired credential keys for rotation; invalid entries fail startup |
 | `NODERUN_ADMIN_PASSWORD_HASH` | required | Bcrypt admin password hash; use single quotes in `.env` |
 | `NODERUN_TRUST_PROXY` | `false` | Trust sanitized `X-Forwarded-For`/`X-Forwarded-Proto` from a reverse proxy |
 | `NODERUN_FILE_ROOT` | unset | Absolute directory confining file nodes; unset disables local filesystem nodes |
@@ -136,6 +140,29 @@ Configuration precedence is:
 | `DB_MAX_IDLE_CONNS` | `5` (`1` for SQLite) | Maximum idle connections |
 
 NodeRun requires `NODERUN_ADMIN_PASSWORD_HASH` at startup. Generate one with `noderun hash-password`; to rotate the admin password, generate a replacement hash, update the environment, and restart NodeRun. Installations upgrading from file-based credentials can copy the existing bcrypt contents of `admin-password` into this variable, restart once, and then remove `admin-password`, `setup-token`, and any `admin-password.init-*` artifacts. `NODERUN_ADMIN_PASSWORD` is no longer supported. For direct remote access, configure both TLS files or terminate TLS in a trusted reverse proxy; plaintext HTTP is suitable for loopback and trusted container/service-network hops. Set `APP_URL` to the external HTTPS URL so cookies are marked `Secure`. When using a reverse proxy, set `NODERUN_TRUST_PROXY=true` only if that proxy strips or overwrites `X-Forwarded-For` and `X-Forwarded-Proto`; otherwise clients can spoof login rate-limit identity.
+
+## Rotating the credential key
+
+Back up the database and data directory first. Rotation is offline in this version: stop NodeRun before resealing credentials. Generate a new 32-byte key with a secure random generator (for example `openssl rand -hex 32`) and keep it out of shell history and command-line arguments. One convenient input path is stdin:
+
+```bash
+read -r -s -p 'New credential key (hex): ' NEW_CREDENTIAL_KEY; echo
+printf '%s\n' "$NEW_CREDENTIAL_KEY" | noderun rotate-credentials --new-key-stdin
+unset NEW_CREDENTIAL_KEY
+```
+
+Use `--dry-run` first when you want counts without writes. The applied command rewrites every stored credential under the new key and prints the replacement configuration. The output intentionally contains secret key material; copy it through a secure channel and clear terminal scrollback or command transcripts when appropriate:
+
+```text
+NODERUN_CREDENTIALS_KEY='<new-hex-key>'
+NODERUN_CREDENTIALS_KEYRING='{"<retired-keyid>":"hex:<retired-hex-key>"}'
+```
+
+Set those values, start NodeRun, and verify existing credentials decrypt. After verification, remove the retired key by clearing or omitting `NODERUN_CREDENTIALS_KEYRING` and restart again. Keeping the retired entry only during transition preserves decryption if rows are resealed in stages or a rotation must be resumed.
+
+`NODERUN_CREDENTIALS_KEYRING` is a JSON object mapping each non-secret key fingerprint (`keyid`) to its retired secret. Values may be passphrases, but NodeRun-generated and documented keys are raw key material and should use explicit tagged forms: `hex:<64 hex chars>`, `base64:<base64>`, or `raw:<exactly 32 bytes>`. `passphrase:<text>` is also explicit; unprefixed values are treated as passphrases for nodestore compatibility. Startup fails fast when the JSON is malformed, a tagged key is invalid, or a keyid does not match its key.
+
+Losing every key that can open existing credentials makes those stored secrets unrecoverable. Keep the current key and any needed retired keys in the same backup/protection domain as the database until rotation cleanup is complete.
 
 ## Flow security posture
 

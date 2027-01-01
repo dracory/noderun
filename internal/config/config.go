@@ -63,6 +63,7 @@ type AppConfigInterface interface {
 	GetDataDir() string
 
 	GetCredentialsKey() string
+	GetCredentialsKeyring() string
 	GetAdminPassword() string
 	GetAdminPasswordHash() string
 	GetTLSCertFile() string
@@ -121,6 +122,7 @@ type configImplementation struct {
 
 	dataDir                string
 	credentialsKey         string
+	credentialsKeyring     string
 	adminPassword          string
 	adminPasswdHash        string
 	tlsCertFile            string
@@ -189,6 +191,7 @@ func (c *configImplementation) setAppConfig(s appSettings) {
 	c.appDebug = s.debug
 	c.dataDir = s.dataDir
 	c.credentialsKey = s.credentialsKey
+	c.credentialsKeyring = s.credentialsKeyring
 	c.adminPassword = s.adminPassword
 	c.adminPasswdHash = s.adminPasswdHash
 	c.tlsCertFile = s.tlsCertFile
@@ -245,6 +248,9 @@ func (c *configImplementation) GetDataDir() string { return c.dataDir }
 
 // GetCredentialsKey returns the configured credential key override.
 func (c *configImplementation) GetCredentialsKey() string { return c.credentialsKey }
+
+// GetCredentialsKeyring returns the configured retired credential keyring JSON.
+func (c *configImplementation) GetCredentialsKeyring() string { return c.credentialsKeyring }
 
 // GetAdminPassword returns the removed plaintext password setting so startup can reject it explicitly.
 func (c *configImplementation) GetAdminPassword() string { return c.adminPassword }
