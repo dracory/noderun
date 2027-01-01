@@ -332,8 +332,8 @@ func TestSubmitEndpointSuppressesBasicChallengeOnProxiedPlaintext(t *testing.T) 
 		t.Fatalf("proxied plaintext POST failed: %v", err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("proxied plaintext submit status = %d, want 401", resp.StatusCode)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("proxied plaintext submit status = %d, want 403", resp.StatusCode)
 	}
 	if got := resp.Header.Get("WWW-Authenticate"); got != "" {
 		t.Fatalf("proxied plaintext must not receive a Basic challenge, got %q", got)

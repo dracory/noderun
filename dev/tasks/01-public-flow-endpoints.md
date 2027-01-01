@@ -167,7 +167,7 @@ before `/*` in the rtr router and the endpoint router already rejects
 - Failed node authentication emits a Basic challenge only on transports
   where NodeRun would accept Basic credentials (TLS, direct loopback, or
   a trusted HTTPS proxy hop); plaintext remote/proxied plaintext requests
-  receive 401 without the credential prompt.
+  receive 403 without the credential prompt.
 - No flow route can claim `/api/*`, `/editor`, `/dashboard`, `/css`,
   `/js`, `/favicon.ico` (registration-time error).
 - Unmatched paths fall through to the admin/editor correctly; admin UI
