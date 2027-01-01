@@ -231,7 +231,7 @@ func (c *configImplementation) GetDataDir() string { return c.dataDir }
 // GetCredentialsKey returns the configured credential key override.
 func (c *configImplementation) GetCredentialsKey() string { return c.credentialsKey }
 
-// GetAdminPassword returns the initial admin password override.
+// GetAdminPassword returns the removed plaintext password setting so startup can reject it explicitly.
 func (c *configImplementation) GetAdminPassword() string { return c.adminPassword }
 
 // GetAdminPasswordHash returns the admin password hash override.

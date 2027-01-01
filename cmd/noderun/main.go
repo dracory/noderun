@@ -38,8 +38,13 @@ func runCLI(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		case "version":
 			_, _ = fmt.Fprintf(stdout, "noderun version %s\n", config.Version)
 			return 0
+		case "hash-password":
+			return runHashPassword(args[1:], stdin, stdout, stderr)
 		case "reset-password":
-			return runResetPassword(args[1:], stdin, stdout, stderr)
+			_, _ = fmt.Fprintln(stderr, "noderun reset-password: file-based credentials were removed; run `noderun hash-password` and configure NODERUN_ADMIN_PASSWORD_HASH")
+			return 1
+		case "migrate-database":
+			return runMigrateDatabase(args[1:], stdout, stderr)
 		case "help", "--help", "-h":
 			printUsage(stdout)
 			return 0
@@ -73,26 +78,43 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   noderun [--host HOST] [--port PORT] [--data-dir DIR]
   noderun version
-  noderun reset-password [--data-dir DIR]
+  noderun hash-password
+  noderun migrate-database [--data-dir DIR]
 
 With no configuration, noderun serves the admin on 127.0.0.1:8080 using SQLite
 in the operating system's per-user data directory.
 `)
 }
 
-func resolveDataDir(flagValue string) string {
-	dracoryenv.Load(".env")
-	if flagValue != "" {
-		return flagValue
+func runHashPassword(args []string, stdin *os.File, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("hash-password", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
 	}
-	if value := dracoryenv.GetString(config.KEY_DATA_DIR); value != "" {
-		return value
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintf(stderr, "hash-password does not accept positional arguments\n")
+		return 2
 	}
-	return config.DefaultDataDir()
+	password, err := readNewPassword(stdin, stderr)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun hash-password:", err)
+		return 1
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun hash-password:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintln(stdout, string(hash))
+	return 0
 }
 
-func runResetPassword(args []string, stdin *os.File, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("reset-password", flag.ContinueOnError)
+func runMigrateDatabase(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("migrate-database", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDirFlag := fs.String("data-dir", "", "data directory")
 	if err := fs.Parse(args); err != nil {
@@ -102,24 +124,19 @@ func runResetPassword(args []string, stdin *os.File, stdout, stderr io.Writer) i
 		return 2
 	}
 	if fs.NArg() != 0 {
-		_, _ = fmt.Fprintf(stderr, "reset-password does not accept positional arguments\n")
+		_, _ = fmt.Fprintf(stderr, "migrate-database does not accept positional arguments\n")
 		return 2
 	}
-	password, err := readNewPassword(stdin, stderr)
+	cfg, err := config.NewFromEnv(config.Overrides{DataDir: *dataDirFlag})
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "noderun reset-password:", err)
+		_, _ = fmt.Fprintln(stderr, "noderun migrate-database:", err)
 		return 1
 	}
-	dataDir := resolveDataDir(*dataDirFlag)
-	if strings.TrimSpace(dracoryenv.GetString(config.KEY_ADMIN_PASSWORD_HASH)) != "" {
-		_, _ = fmt.Fprintln(stderr, "noderun reset-password: NODERUN_ADMIN_PASSWORD_HASH overrides the password file; remove or update that environment value instead")
+	if err := app.MigrateDatabase(cfg); err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun migrate-database:", err)
 		return 1
 	}
-	if err := auth.ResetPasswordInDataDir(dataDir, password); err != nil {
-		_, _ = fmt.Fprintln(stderr, "noderun reset-password:", err)
-		return 1
-	}
-	_, _ = fmt.Fprintln(stdout, "admin password updated; restart NodeRun for the new password to take effect")
+	_, _ = fmt.Fprintln(stdout, "database migrations completed")
 	return 0
 }
 

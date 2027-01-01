@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -19,6 +21,8 @@ func newTestConfig(t *testing.T) config.ConfigInterface {
 	t.Setenv("APP_URL", "http://localhost:8080")
 	t.Setenv("APP_DEBUG", "true")
 	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("NODERUN_ADMIN_PASSWORD", "")
+	t.Setenv("NODERUN_ADMIN_PASSWORD_HASH", "$2a$10$RRomtrADL7RWv6Hb.ZK/FOXqRLy4sH1ju85mvfHUFJcwZ9I.fkRjq")
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", fmt.Sprintf("file:noderun_test_%d?mode=memory&cache=shared", time.Now().UnixNano()))
 	cfg, err := config.NewFromEnv()
@@ -26,6 +30,55 @@ func newTestConfig(t *testing.T) config.ConfigInterface {
 		t.Fatalf("config.NewFromEnv failed: %v", err)
 	}
 	return cfg
+}
+
+func TestMigrationUsesLocalDataDirOnlyForFileBackedSQLite(t *testing.T) {
+	newConfig := func(driver, database string) config.ConfigInterface {
+		t.Helper()
+		t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+		t.Setenv("DB_DRIVER", driver)
+		t.Setenv("DB_DATABASE", database)
+		t.Setenv("DB_HOST", "127.0.0.1")
+		t.Setenv("DB_USERNAME", "noderun")
+		t.Setenv("DB_PASSWORD", "secret")
+		cfg, err := config.NewFromEnv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+
+	t.Run("sqlite file", func(t *testing.T) {
+		if !migrationUsesLocalDataDir(newConfig("sqlite", filepath.Join(t.TempDir(), "noderun.db"))) {
+			t.Fatal("file-backed SQLite migration does not use the data directory")
+		}
+	})
+	t.Run("server database", func(t *testing.T) {
+		if migrationUsesLocalDataDir(newConfig("mysql", "noderun")) {
+			t.Fatal("server database migration uses the service data directory")
+		}
+	})
+}
+
+func TestServerDatabaseMigrationLeavesMissingDataDirUntouched(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "missing-data-dir")
+	t.Setenv("NODERUN_DATA_DIR", dataDir)
+	t.Setenv("DB_DRIVER", "mysql")
+	t.Setenv("DB_HOST", "127.0.0.1")
+	t.Setenv("DB_PORT", "1")
+	t.Setenv("DB_DATABASE", "noderun")
+	t.Setenv("DB_USERNAME", "noderun")
+	t.Setenv("DB_PASSWORD", "secret")
+	cfg, err := config.NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateDatabase(cfg); err == nil {
+		t.Fatal("migration unexpectedly reached the unavailable test database")
+	}
+	if _, err := os.Stat(dataDir); !os.IsNotExist(err) {
+		t.Fatalf("server database migration created the data directory: %v", err)
+	}
 }
 
 func TestNew_NilConfig(t *testing.T) {
@@ -176,6 +229,8 @@ func TestTablePrefixNamesEntityTables(t *testing.T) {
 	t.Setenv("APP_NAME", "NodeRunTest")
 	t.Setenv("APP_URL", "http://localhost:8080")
 	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
+	t.Setenv("NODERUN_ADMIN_PASSWORD", "")
+	t.Setenv("NODERUN_ADMIN_PASSWORD_HASH", "$2a$10$RRomtrADL7RWv6Hb.ZK/FOXqRLy4sH1ju85mvfHUFJcwZ9I.fkRjq")
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", ":memory:")
 	t.Setenv("DB_PREFIX", "tenant_")

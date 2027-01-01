@@ -12,8 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +20,6 @@ import (
 )
 
 const (
-	passwordFile      = "admin-password"
 	sessionCookie     = "noderun_session"
 	sessionLifetime   = 12 * time.Hour
 	maxLoginFailures  = 5
@@ -31,26 +28,22 @@ const (
 	minPasswordLen    = 8
 	maxSessions       = 1024
 	maxAttemptClients = 1024
-	setupTokenFile    = "setup-token"
 )
 
 const (
 	// LoginPath is the namespaced browser login route. Auth routes live under
-	// nodeadmin's reserved API prefix so workflow endpoints at /login, /setup,
-	// or /logout remain deployable.
+	// nodeadmin's reserved API prefix so workflow endpoints at /login or /logout
+	// remain deployable.
 	LoginPath  = "/api/auth/login"
-	SetupPath  = "/api/auth/setup"
 	LogoutPath = "/api/auth/logout"
 )
 
 // Options configures a Manager.
 type Options struct {
-	DataDir         string
-	PasswordHash    string
-	InitialPassword string
-	SecureCookies   bool
-	TrustProxy      bool
-	CookieName      string
+	PasswordHash  string
+	SecureCookies bool
+	TrustProxy    bool
+	CookieName    string
 }
 
 type session struct {
@@ -68,16 +61,12 @@ type loginAttempts struct {
 // Manager owns the single admin credential, in-memory sessions, CSRF tokens,
 // and login rate limiting.
 type Manager struct {
-	dataDir string
-
 	mu           sync.RWMutex
 	passwordHash string
 	sessions     map[string]*session
 	attempts     map[string]*loginAttempts
-	setupToken   string
 
 	loginMu sync.Mutex
-	setupMu sync.Mutex
 
 	secureCookies  bool
 	trustProxy     bool
@@ -88,21 +77,22 @@ type Manager struct {
 	websocks map[string]map[net.Conn]struct{}
 }
 
-// NewManager loads the admin credential from the environment override or the
-// data directory. InitialPassword is used only when no credential exists yet.
+// NewManager loads the provisioned admin credential. NodeRun does not create
+// or store admin passwords locally; operators provision a bcrypt hash, commonly
+// generated with `noderun hash-password`.
 func NewManager(opts Options) (*Manager, error) {
-	if opts.DataDir == "" {
-		return nil, errors.New("auth: data directory is empty")
+	if opts.PasswordHash == "" {
+		return nil, errors.New("auth: NODERUN_ADMIN_PASSWORD_HASH is required; run `noderun hash-password` and configure its output")
 	}
-	if err := os.MkdirAll(opts.DataDir, 0o700); err != nil {
-		return nil, fmt.Errorf("auth: create data directory: %w", err)
+	if !validBcryptHash(opts.PasswordHash) {
+		return nil, errors.New("auth: NODERUN_ADMIN_PASSWORD_HASH is not a valid bcrypt hash")
 	}
 	cookieName := opts.CookieName
 	if cookieName == "" {
 		cookieName = sessionCookie
 	}
-	m := &Manager{
-		dataDir:        opts.DataDir,
+	return &Manager{
+		passwordHash:   opts.PasswordHash,
 		sessions:       map[string]*session{},
 		attempts:       map[string]*loginAttempts{},
 		secureCookies:  opts.SecureCookies,
@@ -110,41 +100,7 @@ func NewManager(opts Options) (*Manager, error) {
 		cookieName:     cookieName,
 		formCookieName: cookieName + "_form",
 		websocks:       map[string]map[net.Conn]struct{}{},
-	}
-
-	switch {
-	case opts.PasswordHash != "":
-		if !validBcryptHash(opts.PasswordHash) {
-			return nil, fmt.Errorf("auth: NODERUN_ADMIN_PASSWORD_HASH is not a valid bcrypt hash")
-		}
-		m.passwordHash = opts.PasswordHash
-	default:
-		raw, err := os.ReadFile(m.passwordPath())
-		switch {
-		case err == nil:
-			hash := strings.TrimSpace(string(raw))
-			if !validBcryptHash(hash) {
-				return nil, fmt.Errorf("auth: stored admin password hash is invalid")
-			}
-			m.passwordHash = hash
-		case errors.Is(err, os.ErrNotExist):
-			if opts.InitialPassword != "" {
-				if err := m.ResetPassword(opts.InitialPassword); err != nil {
-					return nil, err
-				}
-			}
-		default:
-			return nil, fmt.Errorf("auth: read admin password: %w", err)
-		}
-	}
-	if m.passwordHash == "" {
-		if err := m.loadOrCreateSetupToken(); err != nil {
-			return nil, err
-		}
-	} else {
-		_ = os.Remove(m.setupTokenPath())
-	}
-	return m, nil
+	}, nil
 }
 
 func validBcryptHash(hash string) bool {
@@ -192,132 +148,8 @@ func SessionCookieName(appURL string) string {
 	return sessionCookie + "_" + hex.EncodeToString(sum[:8])
 }
 
-func (m *Manager) passwordPath() string {
-	return filepath.Join(m.dataDir, passwordFile)
-}
-
-func (m *Manager) setupTokenPath() string {
-	return filepath.Join(m.dataDir, setupTokenFile)
-}
-
-// SetupTokenPath returns the owner-only file containing the first-run setup
-// token. The token itself is never logged.
-func (m *Manager) SetupTokenPath() string {
-	return m.setupTokenPath()
-}
-
-func (m *Manager) loadOrCreateSetupToken() error {
-	path := m.setupTokenPath()
-	raw, err := os.ReadFile(path)
-	if err == nil {
-		token := strings.TrimSpace(string(raw))
-		if len(token) == 64 {
-			if err := os.Chmod(path, 0o600); err != nil {
-				return fmt.Errorf("auth: secure setup token permissions: %w", err)
-			}
-			m.setupToken = token
-			return nil
-		}
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("auth: read setup token: %w", err)
-	}
-	token, err := randomToken()
-	if err != nil {
-		return fmt.Errorf("auth: generate setup token: %w", err)
-	}
-	if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
-		return fmt.Errorf("auth: write setup token: %w", err)
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return fmt.Errorf("auth: secure setup token permissions: %w", err)
-	}
-	m.setupToken = token
-	return nil
-}
-
-func (m *Manager) validSetupToken(value string) bool {
-	m.mu.RLock()
-	token := m.setupToken
-	m.mu.RUnlock()
-	return token != "" && subtle.ConstantTimeCompare([]byte(value), []byte(token)) == 1
-}
-
-// PasswordConfigured reports whether a password hash exists.
-func (m *Manager) PasswordConfigured() bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.passwordHash != ""
-}
-
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
-	if err != nil {
-		return fmt.Errorf("create temporary admin password file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("secure temporary admin password permissions: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write admin password: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("sync admin password: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close admin password: %w", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		// Windows does not replace an existing file through rename. The atomic
-		// path remains the normal behavior on Unix; this fallback only narrows
-		// the replacement window rather than truncating the credential first.
-		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			return fmt.Errorf("replace admin password: %w", err)
-		}
-		if retryErr := os.Rename(tmpPath, path); retryErr != nil {
-			return fmt.Errorf("replace admin password: %w", retryErr)
-		}
-	}
-	return nil
-}
-
-func writeFileAtomicOnce(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
-	if err != nil {
-		return fmt.Errorf("create temporary admin password file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("secure temporary admin password permissions: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write admin password: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("sync admin password: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close admin password: %w", err)
-	}
-	if err := os.Link(tmpPath, path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return os.ErrExist
-		}
-		return fmt.Errorf("publish admin password: %w", err)
-	}
-	return nil
-}
-
-func hashAdminPassword(password string) ([]byte, error) {
+// HashPassword validates and hashes a provisioned admin password.
+func HashPassword(password string) ([]byte, error) {
 	if strings.ContainsAny(password, "\r\n") {
 		return nil, errors.New("password must not contain carriage returns or newlines")
 	}
@@ -329,44 +161,6 @@ func hashAdminPassword(password string) ([]byte, error) {
 		return nil, fmt.Errorf("hash password: %w", err)
 	}
 	return hash, nil
-}
-
-func (m *Manager) adoptPasswordHash(hash []byte) {
-	_ = os.Remove(m.setupTokenPath())
-	m.mu.Lock()
-	m.passwordHash = string(hash)
-	m.setupToken = ""
-	for _, s := range m.sessions {
-		stopSessionTimer(s)
-	}
-	m.sessions = map[string]*session{}
-	m.mu.Unlock()
-	m.closeAllWebsockets()
-}
-
-func (m *Manager) initializePassword(password string) error {
-	hash, err := hashAdminPassword(password)
-	if err != nil {
-		return err
-	}
-	if err := writeFileAtomicOnce(m.passwordPath(), hash, 0o600); err != nil {
-		return err
-	}
-	m.adoptPasswordHash(hash)
-	return nil
-}
-
-// ResetPassword validates, hashes, and persists a new admin password.
-func (m *Manager) ResetPassword(password string) error {
-	hash, err := hashAdminPassword(password)
-	if err != nil {
-		return err
-	}
-	if err := writeFileAtomic(m.passwordPath(), hash, 0o600); err != nil {
-		return err
-	}
-	m.adoptPasswordHash(hash)
-	return nil
 }
 
 func randomToken() (string, error) {
@@ -506,21 +300,6 @@ func (m *Manager) closeSessionWebsockets(sessionID string) {
 		conns = append(conns, conn)
 	}
 	delete(m.websocks, sessionID)
-	m.wsMu.Unlock()
-	for _, conn := range conns {
-		_ = conn.Close()
-	}
-}
-
-func (m *Manager) closeAllWebsockets() {
-	m.wsMu.Lock()
-	conns := make([]net.Conn, 0)
-	for sessionID, set := range m.websocks {
-		for conn := range set {
-			conns = append(conns, conn)
-		}
-		delete(m.websocks, sessionID)
-	}
 	m.wsMu.Unlock()
 	for _, conn := range conns {
 		_ = conn.Close()
@@ -703,33 +482,15 @@ func safeNext(value string) string {
 	return value
 }
 
-func passwordForm(title, action, next, csrf, message string, confirm bool, setupTokenPath string) string {
-	confirmField := ""
-	passwordMinLength := ""
-	if confirm {
-		confirmField = `<label>Confirm password <input name="confirm" type="password" autocomplete="new-password" required minlength="8"></label>`
-		passwordMinLength = ` minlength="8"`
-	}
-	tokenField := ""
-	if setupTokenPath != "" {
-		tokenField = `<label>Setup token <input name="setup_token" type="password" autocomplete="off" required></label>
-<div class="hint"><p><strong>What is the setup token?</strong> It is a one-time code that proves you are the owner of this machine. Without it, anyone who can reach this page could claim the installation by setting the first admin password.</p>
-<p><strong>Where do I find it?</strong> Open this file in a text editor and copy its contents:</p>
-<p><code>` + html.EscapeString(setupTokenPath) + `</code></p>
-<p>The file is readable only by your user account and is deleted automatically once setup completes. The token is never written to the logs.</p></div>`
-	}
-	intro := ""
-	if confirm && setupTokenPath != "" {
-		intro = `<p>Welcome! This is the first run, so there is no admin account yet. Choose the password for the single administrator account below. You will use it to log in to the editor from now on.</p>`
-	}
+func passwordForm(title, action, next, csrf, message string) string {
 	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + html.EscapeString(title) + `</title>
-<style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:4rem auto;padding:0 1rem}label{display:block;margin:1rem 0}input{width:100%;padding:.5rem}button{padding:.6rem 1rem}.error{color:#9f1d20;background:#fdecec;padding:.7rem;border-radius:.3rem}.hint{color:#444;font-size:.9rem;background:#f5f7fa;border-radius:.3rem;padding:.7rem;margin:.5rem 0}.hint p{margin:.4rem 0}.hint code{word-break:break-all;background:#e8ecf1;padding:.1rem .3rem;border-radius:.2rem}</style>
-</head><body><h1>` + html.EscapeString(title) + `</h1>` + intro + message + `
+<style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:4rem auto;padding:0 1rem}label{display:block;margin:1rem 0}input{width:100%;padding:.5rem}button{padding:.6rem 1rem}.error{color:#9f1d20;background:#fdecec;padding:.7rem;border-radius:.3rem}</style>
+</head><body><h1>` + html.EscapeString(title) + `</h1>` + message + `
 <form method="post" action="` + html.EscapeString(action) + `">
 <input type="hidden" name="csrf_token" value="` + html.EscapeString(csrf) + `">
 <input type="hidden" name="next" value="` + html.EscapeString(next) + `">
-<label>Password <input name="password" type="password" autocomplete="current-password" required` + passwordMinLength + ` autofocus></label>` + confirmField + tokenField + `
-<button type="submit">` + html.EscapeString(title) + `</button></form></body></html>`
+<label>Password <input name="password" type="password" autocomplete="current-password" required autofocus></label>` +
+		`<button type="submit">` + html.EscapeString(title) + `</button></form></body></html>`
 }
 
 func errorHTML(message string) string {
@@ -764,10 +525,6 @@ func (m *Manager) verifyLogin(ip, password string) (locked bool, ok bool) {
 
 // LoginHandler renders and processes the admin login form.
 func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
-	if !m.PasswordConfigured() {
-		http.Redirect(w, r, SetupPath, http.StatusSeeOther)
-		return
-	}
 	if m.IsAuthenticated(r) {
 		next := r.URL.Query().Get("next")
 		if r.Method == http.MethodPost {
@@ -783,7 +540,7 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	next := safeNext(r.URL.Query().Get("next"))
 	if r.Method == http.MethodGet {
-		writeHTML(w, http.StatusOK, passwordForm("Log in", LoginPath, next, s.csrf, "", false, ""))
+		writeHTML(w, http.StatusOK, passwordForm("Log in", LoginPath, next, s.csrf, ""))
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -796,16 +553,16 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	next = safeNext(r.FormValue("next"))
 	if !validCSRF(s, r) {
-		writeHTML(w, http.StatusForbidden, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid CSRF token"), false, ""))
+		writeHTML(w, http.StatusForbidden, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid CSRF token")))
 		return
 	}
 	locked, ok := m.verifyLogin(m.clientIP(r), r.FormValue("password"))
 	if locked {
-		writeHTML(w, http.StatusTooManyRequests, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Too many failed attempts; try again later"), false, ""))
+		writeHTML(w, http.StatusTooManyRequests, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Too many failed attempts; try again later")))
 		return
 	}
 	if !ok {
-		writeHTML(w, http.StatusUnauthorized, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid password"), false, ""))
+		writeHTML(w, http.StatusUnauthorized, passwordForm("Log in", LoginPath, next, s.csrf, errorHTML("Invalid password")))
 		return
 	}
 	if _, _, err := m.replaceSession(w, r, m.formSessionID(r), true); err != nil {
@@ -813,65 +570,6 @@ func (m *Manager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
-}
-
-// SetupHandler creates the first admin password. It closes once configured.
-func (m *Manager) SetupHandler(w http.ResponseWriter, r *http.Request) {
-	if m.PasswordConfigured() {
-		http.Redirect(w, r, LoginPath, http.StatusSeeOther)
-		return
-	}
-	_, s, err := m.ensureFormSession(w, r)
-	if err != nil {
-		http.Error(w, "session error", http.StatusInternalServerError)
-		return
-	}
-	if r.Method == http.MethodGet {
-		writeHTML(w, http.StatusOK, passwordForm("Create admin password", SetupPath, "/", s.csrf, "", true, m.setupTokenPath()))
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
-	if !validCSRF(s, r) {
-		writeHTML(w, http.StatusForbidden, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Invalid CSRF token"), true, m.setupTokenPath()))
-		return
-	}
-	if !m.validSetupToken(r.FormValue("setup_token")) {
-		writeHTML(w, http.StatusForbidden, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Invalid setup token"), true, m.setupTokenPath()))
-		return
-	}
-	password := r.FormValue("password")
-	if password != r.FormValue("confirm") {
-		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML("Passwords do not match"), true, m.setupTokenPath()))
-		return
-	}
-
-	m.setupMu.Lock()
-	alreadyConfigured := m.PasswordConfigured()
-	var resetErr error
-	if !alreadyConfigured {
-		resetErr = m.initializePassword(password)
-	}
-	m.setupMu.Unlock()
-	if alreadyConfigured || errors.Is(resetErr, os.ErrExist) {
-		http.Redirect(w, r, LoginPath, http.StatusSeeOther)
-		return
-	}
-	if resetErr != nil {
-		writeHTML(w, http.StatusBadRequest, passwordForm("Create admin password", SetupPath, "/", s.csrf, errorHTML(resetErr.Error()), true, m.setupTokenPath()))
-		return
-	}
-	if _, _, err := m.replaceSession(w, r, m.formSessionID(r), true); err != nil {
-		http.Error(w, "session error", http.StatusInternalServerError)
-		return
-	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func logoutForm(csrf string) string {
@@ -927,35 +625,10 @@ func wantsHTML(r *http.Request) bool {
 // redirected to the appropriate auth page, while API and non-browser writes
 // receive a 401.
 func (m *Manager) Unauthorized(w http.ResponseWriter, r *http.Request) {
-	if !m.PasswordConfigured() {
-		if wantsHTML(r) {
-			http.Redirect(w, r, SetupPath, http.StatusSeeOther)
-			return
-		}
-		http.Error(w, "authentication required", http.StatusUnauthorized)
-		return
-	}
 	if wantsHTML(r) {
 		next := url.QueryEscape(r.URL.RequestURI())
 		http.Redirect(w, r, LoginPath+"?next="+next, http.StatusSeeOther)
 		return
 	}
 	http.Error(w, "authentication required", http.StatusUnauthorized)
-}
-
-// ResetPasswordInDataDir replaces the admin password without loading or
-// validating any existing credential file. It is used by the recovery CLI.
-func ResetPasswordInDataDir(dataDir, password string) error {
-	if dataDir == "" {
-		return errors.New("auth: data directory is empty")
-	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return fmt.Errorf("auth: create data directory: %w", err)
-	}
-	m := &Manager{
-		dataDir:  dataDir,
-		sessions: map[string]*session{},
-		attempts: map[string]*loginAttempts{},
-	}
-	return m.ResetPassword(password)
 }

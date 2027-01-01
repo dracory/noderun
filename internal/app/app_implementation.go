@@ -39,11 +39,75 @@ type appImplementation struct {
 
 var _ AppInterface = (*appImplementation)(nil)
 
+// MigrateDatabase opens the configured database and runs the schema migrations
+// needed by NodeRun's entity store. It is intended for one-off upgrades with
+// an owner account when the runtime database account cannot execute DDL.
+func MigrateDatabase(cfg config.ConfigInterface) error {
+	if cfg == nil {
+		return errors.New("cfg is nil")
+	}
+	if migrationUsesLocalDataDir(cfg) {
+		if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
+			return fmt.Errorf("create data directory: %w", err)
+		}
+	}
+	neatDB, err := databaseOpen(cfg)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer func() { _ = neatDB.Close() }()
+	db, err := neatDB.DB()
+	if err != nil {
+		return fmt.Errorf("database handle: %w", err)
+	}
+
+	tablePrefix := ""
+	if conn := cfg.GetDatabaseConnectionByName(cfg.GetDatabaseDefaultConnection()); conn != nil {
+		tablePrefix = conn.GetPrefix()
+	}
+	_, err = entitystore.NewStore(entitystore.NewStoreOptions{
+		DB:                 db,
+		EntityTableName:    tablePrefix + "entity",
+		AttributeTableName: tablePrefix + "attribute",
+		AutomigrateEnabled: true,
+		DebugEnabled:       cfg.GetAppDebug(),
+	})
+	if err != nil {
+		return fmt.Errorf("run database migrations: %w", err)
+	}
+	return nil
+}
+
+func migrationUsesLocalDataDir(cfg config.ConfigInterface) bool {
+	conn := cfg.GetDatabaseConnectionByName(cfg.GetDatabaseDefaultConnection())
+	return conn != nil && conn.GetDriver() == "sqlite" && conn.GetDatabase() != ":memory:"
+}
+
+func entityStoreError(err error) error {
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "alter") && (strings.Contains(message, "denied") || strings.Contains(message, "privilege")) {
+		return fmt.Errorf("entity store migration: %w; run `noderun migrate-database` once with a database owner account, using the same database settings and DB_PREFIX, then restart NodeRun", err)
+	}
+	return fmt.Errorf("entity store: %w", err)
+}
+
 // New constructs the application and wires the database, workflow store,
 // execution engine, and admin UI together.
 func New(cfg config.ConfigInterface) (AppInterface, error) {
 	if cfg == nil {
 		return nil, errors.New("cfg is nil")
+	}
+	if cfg.GetAdminPassword() != "" {
+		return nil, errors.New("NODERUN_ADMIN_PASSWORD is no longer supported; run `noderun hash-password` and configure NODERUN_ADMIN_PASSWORD_HASH instead")
+	}
+	authManager, err := auth.NewManager(auth.Options{
+		PasswordHash:  cfg.GetAdminPasswordHash(),
+		SecureCookies: strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.GetAppUrl())), "https://"),
+		TrustProxy:    cfg.GetTrustProxy(),
+		CookieName:    auth.SessionCookieName(cfg.GetAppUrl()),
+	})
+	if err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
@@ -86,7 +150,7 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	})
 	if err != nil {
 		_ = neatDB.Close()
-		return nil, fmt.Errorf("entity store: %w", err)
+		return nil, entityStoreError(err)
 	}
 	nodeStore, err := nodestore.NewStore(nodestore.NewStoreOptions{
 		EntityStore:          entityStore,
@@ -97,26 +161,6 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	if err != nil {
 		_ = neatDB.Close()
 		return nil, fmt.Errorf("node store: %w", err)
-	}
-
-	authManager, err := auth.NewManager(auth.Options{
-		DataDir:         cfg.GetDataDir(),
-		PasswordHash:    cfg.GetAdminPasswordHash(),
-		InitialPassword: cfg.GetAdminPassword(),
-		SecureCookies:   strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.GetAppUrl())), "https://"),
-		TrustProxy:      cfg.GetTrustProxy(),
-		CookieName:      auth.SessionCookieName(cfg.GetAppUrl()),
-	})
-	if err != nil {
-		_ = neatDB.Close()
-		return nil, err
-	}
-	if !authManager.PasswordConfigured() && !auth.IsLoopbackHost(cfg.GetAppHost()) {
-		_ = neatDB.Close()
-		return nil, fmt.Errorf("refusing to listen on non-loopback host %q before an admin password is set; set NODERUN_ADMIN_PASSWORD, NODERUN_ADMIN_PASSWORD_HASH, or run noderun reset-password", cfg.GetAppHost())
-	}
-	if !authManager.PasswordConfigured() {
-		logger.Info("admin setup required", "setup_path", auth.SetupPath, "setup_token_file", authManager.SetupTokenPath())
 	}
 
 	engine := noderunner.NewWorkflowEngine()

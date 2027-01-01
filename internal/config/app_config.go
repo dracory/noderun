@@ -1,16 +1,24 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
+
+	"github.com/dracory/envenc"
 )
 
 // appConfig reads application configuration from environment variables.
 func appConfig(env *envValidator) appSettings {
+	if err := validateEncodedValue(KEY_DATA_DIR); err != nil {
+		env.Add(err)
+	}
 	dataDir := env.GetStringOrDefault(KEY_DATA_DIR, DefaultDataDir())
 	host := env.GetStringOrDefault(KEY_APP_HOST, "127.0.0.1")
 	port := env.GetStringOrDefault(KEY_APP_PORT, "8080")
@@ -32,6 +40,21 @@ func appConfig(env *envValidator) appSettings {
 		tlsKeyFile:      env.GetString(KEY_TLS_KEY_FILE),
 		trustProxy:      env.GetBool(KEY_TRUST_PROXY),
 	}
+}
+
+func validateEncodedValue(key string) error {
+	value := strings.TrimSpace(os.Getenv(key))
+	if strings.HasPrefix(value, "base64:") {
+		if _, err := base64.URLEncoding.DecodeString(strings.TrimPrefix(value, "base64:")); err != nil {
+			return fmt.Errorf("%s has invalid base64 encoding: %w", key, err)
+		}
+	}
+	if strings.HasPrefix(value, "obfuscated:") {
+		if _, err := envenc.Deobfuscate(strings.TrimPrefix(value, "obfuscated:")); err != nil {
+			return fmt.Errorf("%s has invalid obfuscated encoding: %w", key, err)
+		}
+	}
+	return nil
 }
 
 // appSettings holds the application-level configuration values.
@@ -78,14 +101,11 @@ func defaultAppURL(host, port string, tlsEnabled bool) string {
 	if displayHost == "" || displayHost == "0.0.0.0" || displayHost == "::" {
 		displayHost = "127.0.0.1"
 	}
-	if ip := net.ParseIP(displayHost); ip != nil && ip.To4() == nil {
-		displayHost = "[" + displayHost + "]"
-	}
 	scheme := "http"
 	if tlsEnabled {
 		scheme = "https"
 	}
-	return scheme + "://" + displayHost + ":" + port
+	return (&url.URL{Scheme: scheme, Host: net.JoinHostPort(displayHost, port)}).String()
 }
 
 func validateAppSettings(env *envValidator, cfg ConfigInterface) {

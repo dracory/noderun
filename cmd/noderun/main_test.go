@@ -2,8 +2,8 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,8 +25,7 @@ func TestVersionCommand(t *testing.T) {
 	}
 }
 
-func TestResetPasswordCommandReadsPipedPassword(t *testing.T) {
-	dir := t.TempDir()
+func TestHashPasswordCommandReadsPipedPassword(t *testing.T) {
 	input, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -40,19 +39,81 @@ func TestResetPasswordCommandReadsPipedPassword(t *testing.T) {
 	defer func() { _ = input.Close() }()
 
 	var stdout, stderr bytes.Buffer
-	code := runCLI([]string{"reset-password", "--data-dir", dir}, input, &stdout, &stderr)
+	code := runCLI([]string{"hash-password"}, input, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr %s", code, stderr.String())
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "admin-password"))
+	hash := bytes.TrimSpace(stdout.Bytes())
+	if err := bcrypt.CompareHashAndPassword(hash, []byte("new-test-password")); err != nil {
+		t.Fatalf("output is not a bcrypt hash for the password: %v", err)
+	}
+}
+
+func TestResetPasswordCommandDirectsToHashPassword(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"reset-password"}, nil, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "hash-password") || !strings.Contains(stderr.String(), "NODERUN_ADMIN_PASSWORD_HASH") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestMigrateDatabaseCommand(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "created-data-dir")
+	dbPath := filepath.Join(dir, "noderun.db")
+	t.Setenv(config.KEY_DEFAULT_DB_DRIVER, "sqlite")
+	t.Setenv(config.KEY_DEFAULT_DB_DATABASE, dbPath)
+	t.Setenv(config.KEY_DEFAULT_DB_DSN, "")
+
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"migrate-database", "--data-dir", dir}, nil, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "database migrations completed") {
+		t.Fatalf("unexpected stdout %q", stdout.String())
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("migration did not create SQLite database: %v", err)
+	}
+}
+
+func TestMigrateDatabaseRejectsMalformedEncodedDataDir(t *testing.T) {
+	root := t.TempDir()
+	oldWd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bcrypt.CompareHashAndPassword(bytes.TrimSpace(raw), []byte("new-test-password")); err != nil {
-		t.Fatalf("stored hash does not match password: %v", err)
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(stdout.String(), "restart NodeRun") {
-		t.Fatalf("unexpected stdout %q", stdout.String())
+	t.Cleanup(func() {
+		if err := os.Chdir(oldWd); err != nil {
+			t.Errorf("restore working directory: %v", err)
+		}
+	})
+	t.Setenv(config.KEY_DATA_DIR, "base64:!")
+	t.Setenv(config.KEY_DEFAULT_DB_DRIVER, "sqlite")
+	t.Setenv(config.KEY_DEFAULT_DB_DATABASE, "")
+	t.Setenv(config.KEY_DEFAULT_DB_DSN, "")
+
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"migrate-database"}, nil, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1; stdout %q stderr %q", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "invalid base64 encoding") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("migration created files for the malformed data directory: %v", entries)
 	}
 }
 
@@ -67,45 +128,10 @@ func TestUnknownCommandIsUsageError(t *testing.T) {
 	}
 }
 
-func TestResetPasswordRejectsEnvironmentHashOverride(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("old-password"), bcrypt.DefaultCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("NODERUN_ADMIN_PASSWORD_HASH", string(hash))
-	input, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = writer.WriteString("new-test-password\n")
-	_ = writer.Close()
-	defer func() { _ = input.Close() }()
-	dir := t.TempDir()
-	var stdout, stderr bytes.Buffer
-	code := runCLI([]string{"reset-password", "--data-dir", dir}, input, &stdout, &stderr)
-	if code == 0 {
-		t.Fatal("reset-password succeeded despite environment hash override")
-	}
-	if !strings.Contains(stderr.String(), "NODERUN_ADMIN_PASSWORD_HASH") {
-		t.Fatalf("stderr = %q", stderr.String())
-	}
-	if _, err := os.Stat(filepath.Join(dir, "admin-password")); !os.IsNotExist(err) {
-		t.Fatalf("password file should not be written, stat error %v", err)
-	}
-}
-
-func TestResolveDataDirDecodesEnvironmentValue(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "node run data")
-	encoded := base64.URLEncoding.EncodeToString([]byte(dir))
-	t.Setenv("NODERUN_DATA_DIR", "base64:"+encoded)
-	if got := resolveDataDir(""); got != dir {
-		t.Fatalf("resolveDataDir() = %q, want %q", got, dir)
-	}
-}
-
 func TestHelpExitsSuccessfully(t *testing.T) {
 	for _, args := range [][]string{
-		{"reset-password", "--help"},
+		{"hash-password", "--help"},
+		{"migrate-database", "--help"},
 		{"--port", "8081", "--help"},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -153,5 +179,30 @@ func TestBoundPortPreservesExplicitURL(t *testing.T) {
 	}
 	if cfg.GetAppUrl() != "https://flows.example.com" {
 		t.Fatalf("AppUrl = %q, want explicit URL", cfg.GetAppUrl())
+	}
+}
+
+func TestBoundPortUpdatesScopedIPv6URL(t *testing.T) {
+	cfg := config.New()
+	cfg.SetAppPort("0")
+	cfg.SetAppUrl("http://[fe80::1%25eth0]:0")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	if err := useBoundPortInDerivedURL(cfg, listener); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(cfg.GetAppUrl())
+	if err != nil {
+		t.Fatalf("derived URL does not parse: %v", err)
+	}
+	if got := parsed.Hostname(); got != "fe80::1%eth0" {
+		t.Fatalf("hostname = %q, want scoped IPv6 address", got)
+	}
+	wantPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	if parsed.Port() != wantPort {
+		t.Fatalf("port = %q, want bound port %s", parsed.Port(), wantPort)
 	}
 }

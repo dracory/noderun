@@ -33,29 +33,31 @@ go build -o noderun ./cmd/noderun
 ```bash
 docker build -t noderun .
 read -r -s -p 'New NodeRun admin password: ' ADMIN_PASSWORD; echo
-export ADMIN_PASSWORD
+ADMIN_HASH=$(printf '%s\n' "$ADMIN_PASSWORD" | docker run --rm -i noderun hash-password)
+unset ADMIN_PASSWORD
 docker run --rm -p 127.0.0.1:8080:8080 \
-  -e NODERUN_ADMIN_PASSWORD \
+  -e NODERUN_ADMIN_PASSWORD_HASH="$ADMIN_HASH" \
   -v noderun-data:/home/nonroot/noderun \
   noderun
-unset ADMIN_PASSWORD
+unset ADMIN_HASH
 ```
 
-The container listens on all container interfaces so Docker can forward the loopback-only host port. An admin password (or an existing password file in the volume) is required before it will start. Do not publish the plaintext HTTP port beyond loopback unless a TLS-terminating reverse proxy or NodeRun TLS configuration protects remote login and session cookies.
+The container listens on all container interfaces so Docker can forward the loopback-only host port. `NODERUN_ADMIN_PASSWORD_HASH` is required before it will start. Do not publish the plaintext HTTP port beyond loopback unless a TLS-terminating reverse proxy or NodeRun TLS configuration protects remote login and session cookies.
 
 ## First run
 
 ```bash
-noderun
+noderun hash-password
+NODERUN_ADMIN_PASSWORD_HASH='paste-the-generated-hash-here' noderun
 ```
 
-With no configuration, NodeRun:
+Use single quotes around the hash so the shell and `.env` preserve its `$` characters. With otherwise default configuration, NodeRun:
 
 - listens on `127.0.0.1:8080`
 - stores SQLite data in the operating system's per-user data directory
 - generates an owner-only credential encryption key on first run
 
-Open <http://127.0.0.1:8080>. On first run you are redirected to create the single admin password. The setup form requires the one-time setup token from the owner-only `setup-token` file in the data directory; startup logs the file path but never the token. The token file is deleted after setup. The password is stored only as a bcrypt hash with owner-only file permissions. Sessions use an HttpOnly cookie; login forms use CSRF tokens and failed logins are rate-limited.
+Open <http://127.0.0.1:8080> and log in with the password used to generate the hash. NodeRun does not store the admin password or hash in the data directory; the hash is provisioned configuration. Sessions use an HttpOnly cookie, login forms use CSRF tokens, and failed logins are rate-limited.
 
 The editor loads Vue, Bootstrap, and the flow editor from public CDNs. The browser therefore needs internet access even though NodeRun itself is self-contained.
 
@@ -64,7 +66,8 @@ The editor loads Vue, Bootstrap, and the flow editor from public CDNs. The brows
 ```text
 noderun [--host HOST] [--port PORT] [--data-dir DIR]
 noderun version
-noderun reset-password [--data-dir DIR]
+noderun hash-password
+noderun migrate-database [--data-dir DIR]
 ```
 
 Examples:
@@ -72,10 +75,10 @@ Examples:
 ```bash
 noderun --port 9090
 noderun --data-dir /var/lib/noderun
-printf 'new-secret-password\n' | noderun reset-password --data-dir /var/lib/noderun
+noderun hash-password
 ```
 
-`reset-password` is an offline recovery command: stop NodeRun first, run it, then start NodeRun again. It refuses to write the file when `NODERUN_ADMIN_PASSWORD_HASH` is set because that environment value would continue to override the recovered password; remove or update the environment value instead. It prompts securely when run interactively. When stdin is not a terminal it reads the new password from the first stdin line, which is useful for automation. Do not pass passwords as command-line arguments.
+`hash-password` prints a bcrypt hash for a password read interactively or from the first stdin line. Prefer the interactive prompt so the plaintext password does not enter shell history. Put the output in `NODERUN_ADMIN_PASSWORD_HASH` and restart NodeRun. Do not pass passwords as command-line arguments.
 
 ## Configuration
 
@@ -97,8 +100,7 @@ Configuration precedence is:
 | `APP_DEBUG` | `false` | Verbose application/database debugging |
 | `NODERUN_DATA_DIR` | OS user data directory | Data directory (`--data-dir` overrides) |
 | `NODERUN_CREDENTIALS_KEY` | generated locally | 32-byte credential key as hex, base64, or raw bytes |
-| `NODERUN_ADMIN_PASSWORD` | unset | Initial password only when no password file exists |
-| `NODERUN_ADMIN_PASSWORD_HASH` | unset | Bcrypt password hash override; use single quotes in `.env` |
+| `NODERUN_ADMIN_PASSWORD_HASH` | required | Bcrypt admin password hash; use single quotes in `.env` |
 | `NODERUN_TRUST_PROXY` | `false` | Trust sanitized `X-Forwarded-For`/`X-Forwarded-Proto` from a reverse proxy |
 | `NODERUN_TLS_CERT_FILE` | unset | TLS certificate chain file; requires key file |
 | `NODERUN_TLS_KEY_FILE` | unset | TLS private key file; requires certificate file |
@@ -114,7 +116,7 @@ Configuration precedence is:
 | `DB_MAX_OPEN_CONNS` | `25` (`1` for SQLite) | Maximum open connections |
 | `DB_MAX_IDLE_CONNS` | `5` (`1` for SQLite) | Maximum idle connections |
 
-For safety, NodeRun refuses to listen on a non-loopback address until an admin password is configured. Supply `NODERUN_ADMIN_PASSWORD` for the first unattended start, supply `NODERUN_ADMIN_PASSWORD_HASH`, or run `noderun reset-password` first. For direct remote access, configure both TLS files or terminate TLS in a trusted reverse proxy; plaintext HTTP is suitable for loopback and trusted container/service-network hops. Set `APP_URL` to the external HTTPS URL so cookies are marked `Secure`. When using a reverse proxy, set `NODERUN_TRUST_PROXY=true` only if that proxy strips or overwrites `X-Forwarded-For` and `X-Forwarded-Proto`; otherwise clients can spoof login rate-limit identity.
+NodeRun requires `NODERUN_ADMIN_PASSWORD_HASH` at startup. Generate one with `noderun hash-password`; to rotate the admin password, generate a replacement hash, update the environment, and restart NodeRun. Installations upgrading from file-based credentials can copy the existing bcrypt contents of `admin-password` into this variable, restart once, and then remove `admin-password`, `setup-token`, and any `admin-password.init-*` artifacts. `NODERUN_ADMIN_PASSWORD` is no longer supported. For direct remote access, configure both TLS files or terminate TLS in a trusted reverse proxy; plaintext HTTP is suitable for loopback and trusted container/service-network hops. Set `APP_URL` to the external HTTPS URL so cookies are marked `Secure`. When using a reverse proxy, set `NODERUN_TRUST_PROXY=true` only if that proxy strips or overwrites `X-Forwarded-For` and `X-Forwarded-Proto`; otherwise clients can spoof login rate-limit identity.
 
 ## Databases
 
@@ -150,9 +152,23 @@ noderun
 
 When `DB_DSN` is unset for MySQL or MariaDB, `DB_SSL_MODE` is translated to the driver's TLS setting. The MySQL/MariaDB default `verify-full` requires verified TLS. Use `require` for encryption without certificate verification, or `disable` only on trusted networks. PostgreSQL keeps its historical `require` default unless `DB_SSL_MODE` is set explicitly.
 
+Schema migrations normally run at startup. If the runtime MySQL/MariaDB or PostgreSQL account is intentionally restricted and cannot execute DDL, run the one-off migration command with an owner account before starting or upgrading NodeRun:
+
+```bash
+DB_DRIVER=mysql \
+DB_HOST=127.0.0.1 \
+DB_PORT=3306 \
+DB_DATABASE=noderun \
+DB_USERNAME=noderun_owner \
+DB_PASSWORD=owner-secret \
+noderun migrate-database
+```
+
+Use the same `DB_DSN`, connection settings, and `DB_PREFIX` as the runtime service. After the command completes, restart NodeRun with the restricted runtime account.
+
 ## Data directory and backup
 
-The data directory contains the SQLite database (when SQLite is used), the generated credential encryption key, and the admin password hash. Stop NodeRun before copying a live SQLite database, or use SQLite-aware backup tooling.
+The data directory contains the SQLite database (when SQLite is used), and the generated credential encryption key. Stop NodeRun before copying a live SQLite database, or use SQLite-aware backup tooling.
 
 To back up a default SQLite installation, back up the entire data directory. The credential key is required to decrypt stored node credentials; losing it makes those secrets unusable. Keep backups private because they contain workflow definitions and encrypted credentials.
 

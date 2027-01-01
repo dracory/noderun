@@ -25,7 +25,8 @@ func newTestApp(t *testing.T) app.AppInterface {
 	t.Setenv("APP_NAME", "NodeRunTest")
 	t.Setenv("APP_URL", "http://localhost:8080")
 	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
-	t.Setenv("NODERUN_ADMIN_PASSWORD", "test-password")
+	t.Setenv("NODERUN_ADMIN_PASSWORD", "")
+	t.Setenv("NODERUN_ADMIN_PASSWORD_HASH", "$2a$10$RRomtrADL7RWv6Hb.ZK/FOXqRLy4sH1ju85mvfHUFJcwZ9I.fkRjq")
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", ":memory:")
 
