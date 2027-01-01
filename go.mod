@@ -8,7 +8,7 @@ require (
 	github.com/dracory/envenc v1.5.0
 	github.com/dracory/neat v0.71.0
 	github.com/dracory/nodeadmin v0.34.1
-	github.com/dracory/noderunner v0.34.1-0.20270101113657-6fd1879f01d6
+	github.com/dracory/noderunner v0.34.1
 	github.com/dracory/nodestore v0.34.0
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
