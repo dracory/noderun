@@ -2,6 +2,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -18,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gofrs/flock"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -311,28 +313,22 @@ func writeFileAtomicOnce(path string, data []byte, perm os.FileMode) error {
 	defer func() { _ = os.Remove(tmpPath) }()
 
 	// Serialise cooperating first-time publishers before using the best
-	// no-replace primitive the filesystem offers. mkdir is atomic even on
-	// filesystems (notably exFAT) that cannot hard-link the fully written
-	// temporary file into place.
-	lockPath := path + ".init-lock"
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if err := os.Mkdir(lockPath, 0o700); err == nil {
-			break
-		} else if !errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("create admin password initialization lock: %w", err)
-		}
-		if _, err := os.Stat(path); err == nil {
-			return os.ErrExist
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("check admin password: %w", err)
-		}
-		if time.Now().After(deadline) {
-			return errors.New("publish admin password: initialization lock did not clear")
-		}
-		time.Sleep(10 * time.Millisecond)
+	// no-replace primitive the filesystem offers. This is an operating-system
+	// file lock rather than a lock directory: if a publisher stops abruptly,
+	// the OS releases the lock and future first-run setup is not blocked by an
+	// abandoned lock artifact. The separate artifact name also leaves any lock
+	// directory created by an intermediate implementation inert.
+	initLock := flock.New(path + ".init-flock")
+	lockCtx, cancelLock := context.WithTimeout(context.Background(), 10*time.Second)
+	locked, err := initLock.TryLockContext(lockCtx, 10*time.Millisecond)
+	cancelLock()
+	if err != nil {
+		return fmt.Errorf("acquire admin password initialization lock: %w", err)
 	}
-	defer func() { _ = os.Remove(lockPath) }()
+	if !locked {
+		return errors.New("publish admin password: initialization lock did not clear")
+	}
+	defer func() { _ = initLock.Unlock() }()
 
 	if _, err := os.Stat(path); err == nil {
 		return os.ErrExist

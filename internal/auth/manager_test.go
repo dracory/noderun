@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/gofrs/flock"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -766,7 +768,23 @@ func TestWriteFileAtomicOnceFallsBackWhenHardLinksFail(t *testing.T) {
 	if string(contents) != string(first) && string(contents) != string(second) {
 		t.Fatalf("password contents = %q, want one complete candidate", contents)
 	}
-	if _, err := os.Stat(path + ".init-lock"); !os.IsNotExist(err) {
-		t.Fatalf("initialization lock remains after publication: %v", err)
+	probe := flock.New(path + ".init-flock")
+	locked, err := probe.TryLock()
+	if err != nil || !locked {
+		t.Fatalf("initialization file lock was not released after publication: locked=%v err=%v", locked, err)
+	}
+	if err := probe.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWriteFileAtomicOnceIgnoresLegacyLockDirectory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, passwordFile)
+	if err := os.Mkdir(path+".init-lock", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomicOnce(path, []byte("hash"), 0o600); err != nil {
+		t.Fatalf("legacy lock directory blocked publication: %v", err)
 	}
 }
