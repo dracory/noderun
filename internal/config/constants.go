@@ -39,6 +39,11 @@ const (
 	KEY_TLS_KEY_FILE              = "NODERUN_TLS_KEY_FILE"
 	KEY_TRUST_PROXY               = "NODERUN_TRUST_PROXY"
 	KEY_HTTP_READ_TIMEOUT_SECONDS = "NODERUN_HTTP_READ_TIMEOUT_SECONDS"
+	KEY_FILE_ROOT                 = "NODERUN_FILE_ROOT"
+	KEY_FILE_ROOT_UNRESTRICTED    = "NODERUN_FILE_ROOT_UNRESTRICTED"
+	KEY_ALLOW_EXEC                = "NODERUN_ALLOW_EXEC"
+	KEY_MAX_STEPS                 = "NODERUN_MAX_STEPS"
+	KEY_MAX_INFLIGHT              = "NODERUN_MAX_INFLIGHT"
 )
 
 // Database environment variable keys for the default connection.

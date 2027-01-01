@@ -69,6 +69,11 @@ type AppConfigInterface interface {
 	GetTLSKeyFile() string
 	GetTrustProxy() bool
 	GetHTTPReadTimeoutSeconds() int
+	GetFileRoot() string
+	GetFileRootUnrestricted() bool
+	GetAllowExec() bool
+	GetMaxSteps() int
+	GetMaxInflight() int
 
 	IsEnvDevelopment() bool
 	IsEnvLocal() bool
@@ -123,6 +128,11 @@ type configImplementation struct {
 	tlsKeyFile             string
 	trustProxy             bool
 	httpReadTimeoutSeconds int
+	fileRoot               string
+	fileRootUnrestricted   bool
+	allowExec              bool
+	maxSteps               int
+	maxInflight            int
 
 	databaseConnections map[string]DatabaseConnectionConfigInterface
 }
@@ -187,6 +197,11 @@ func (c *configImplementation) setAppConfig(s appSettings) {
 	c.tlsKeyFile = s.tlsKeyFile
 	c.trustProxy = s.trustProxy
 	c.httpReadTimeoutSeconds = s.httpReadTimeoutSeconds
+	c.fileRoot = s.fileRoot
+	c.fileRootUnrestricted = s.fileRootUnrestricted
+	c.allowExec = s.allowExec
+	c.maxSteps = s.maxSteps
+	c.maxInflight = s.maxInflight
 }
 
 // SetAppName sets the application name.
@@ -253,6 +268,21 @@ func (c *configImplementation) GetTrustProxy() bool { return c.trustProxy }
 func (c *configImplementation) GetHTTPReadTimeoutSeconds() int {
 	return c.httpReadTimeoutSeconds
 }
+
+// GetFileRoot returns the configured filesystem root for flow file nodes.
+func (c *configImplementation) GetFileRoot() string { return c.fileRoot }
+
+// GetFileRootUnrestricted reports whether unrestricted filesystem access was explicitly enabled.
+func (c *configImplementation) GetFileRootUnrestricted() bool { return c.fileRootUnrestricted }
+
+// GetAllowExec reports whether exec nodes may run system commands.
+func (c *configImplementation) GetAllowExec() bool { return c.allowExec }
+
+// GetMaxSteps returns the configured engine step quota override.
+func (c *configImplementation) GetMaxSteps() int { return c.maxSteps }
+
+// GetMaxInflight returns the configured concurrent traversal bound override.
+func (c *configImplementation) GetMaxInflight() int { return c.maxInflight }
 
 // IsEnvDevelopment reports whether the environment is development.
 func (c *configImplementation) IsEnvDevelopment() bool {

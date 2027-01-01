@@ -176,6 +176,54 @@ func TestNewSeedsGlobalBaseURL(t *testing.T) {
 	}
 }
 
+func TestNewWiresEngineSafetyConfig(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "files")
+	t.Setenv(config.KEY_FILE_ROOT, root)
+	t.Setenv(config.KEY_ALLOW_EXEC, "1")
+	t.Setenv(config.KEY_MAX_STEPS, "321")
+	t.Setenv(config.KEY_MAX_INFLIGHT, "54")
+	cfg := newTestConfig(t)
+
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	engine := a.GetWorkflowEngine()
+	if engine.FileRoot != root || engine.FileAccessMode() != nodebase.FileAccessConfined {
+		t.Fatalf("file policy = root %q mode %s", engine.FileRoot, engine.FileAccessMode())
+	}
+	if !engine.AllowExec || engine.MaxSteps != 321 || engine.MaxInflightTraversals != 54 {
+		t.Fatalf("engine limits = exec %v steps %d inflight %d", engine.AllowExec, engine.MaxSteps, engine.MaxInflightTraversals)
+	}
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("file root was not created: %v", err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("file root mode = %o, want 700", info.Mode().Perm())
+	}
+}
+
+func TestNewDisablesFilesystemByDefault(t *testing.T) {
+	cfg := newTestConfig(t)
+
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("app.New returned error: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	engine := a.GetWorkflowEngine()
+	if engine.FileRoot != "" || engine.FileAccessMode() != nodebase.FileAccessDisabled {
+		t.Fatalf("default file policy = root %q mode %s", engine.FileRoot, engine.FileAccessMode())
+	}
+	if engine.AllowExec {
+		t.Fatal("exec nodes should remain disabled by default")
+	}
+}
+
 func TestClose_NilReceiverDoesNotPanic(t *testing.T) {
 	var a *appImplementation
 	if err := a.Close(); err != nil {

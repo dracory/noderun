@@ -168,6 +168,49 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	engine.RunnerID = instanceRunnerID(cfg)
 	engine.RunnerVersion = config.Version
 	engine.HTTPAuthChallengePolicy = authManager.HTTPAuthChallengeAllowed
+	engine.AllowExec = cfg.GetAllowExec()
+	engine.MaxSteps = cfg.GetMaxSteps()
+	engine.MaxInflightTraversals = cfg.GetMaxInflight()
+	if root := cfg.GetFileRoot(); root != "" {
+		if info, err := os.Stat(root); err != nil {
+			if !os.IsNotExist(err) {
+				_ = neatDB.Close()
+				return nil, fmt.Errorf("inspect file root: %w", err)
+			}
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				_ = neatDB.Close()
+				return nil, fmt.Errorf("create file root: %w", err)
+			}
+			if err := os.Chmod(root, 0o700); err != nil {
+				_ = neatDB.Close()
+				return nil, fmt.Errorf("secure file root: %w", err)
+			}
+		} else if !info.IsDir() {
+			_ = neatDB.Close()
+			return nil, fmt.Errorf("file root %q is not a directory", root)
+		}
+		engine.FileRoot = root
+		engine.FileAccess = nodebase.FileAccessConfined
+	}
+	if cfg.GetFileRootUnrestricted() {
+		engine.FileAccess = nodebase.FileAccessUnrestricted
+		logger.Warn("unrestricted filesystem access enabled for flow file nodes", "config", config.KEY_FILE_ROOT_UNRESTRICTED)
+	}
+	fileRootLog := cfg.GetFileRoot()
+	if fileRootLog == "" {
+		fileRootLog = "disabled"
+	}
+	var maxStepsLog any = engine.MaxStepsLimit(nil)
+	if cfg.GetMaxSteps() < 0 {
+		maxStepsLog = "disabled"
+	}
+	var maxInflightLog any = cfg.GetMaxInflight()
+	if cfg.GetMaxInflight() == 0 {
+		maxInflightLog = noderunner.DefaultMaxInflightTraversals
+	} else if cfg.GetMaxInflight() < 0 {
+		maxInflightLog = "disabled"
+	}
+	logger.Info("engine limits", "exec", engine.AllowExec, "file_root", fileRootLog, "file_access", engine.FileAccessMode().String(), "max_steps", maxStepsLog, "max_inflight", maxInflightLog)
 
 	// Install the persistent context store before nodeadmin.New starts
 	// ResumeDeployed; nodeadmin preserves a caller-supplied ContextStore.

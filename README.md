@@ -116,6 +116,11 @@ Configuration precedence is:
 | `NODERUN_CREDENTIALS_KEY` | generated locally | 32-byte credential key as hex, base64, or raw bytes |
 | `NODERUN_ADMIN_PASSWORD_HASH` | required | Bcrypt admin password hash; use single quotes in `.env` |
 | `NODERUN_TRUST_PROXY` | `false` | Trust sanitized `X-Forwarded-For`/`X-Forwarded-Proto` from a reverse proxy |
+| `NODERUN_FILE_ROOT` | unset | Absolute directory confining file nodes; unset disables local filesystem nodes |
+| `NODERUN_FILE_ROOT_UNRESTRICTED` | `false` | Dangerous explicit opt-in to unrestricted local filesystem access |
+| `NODERUN_ALLOW_EXEC` | `false` | Enable exec nodes (`1` or `true`) |
+| `NODERUN_MAX_STEPS` | `0` | Per-message step quota; `0` uses the engine default, negative disables it |
+| `NODERUN_MAX_INFLIGHT` | `0` | Concurrent traversal bound; `0` uses the engine default, negative disables it |
 | `NODERUN_HTTP_READ_TIMEOUT_SECONDS` | `30` | Whole-request read deadline (`0` disables it) |
 | `NODERUN_TLS_CERT_FILE` | unset | TLS certificate chain file; requires key file |
 | `NODERUN_TLS_KEY_FILE` | unset | TLS private key file; requires certificate file |
@@ -132,6 +137,10 @@ Configuration precedence is:
 | `DB_MAX_IDLE_CONNS` | `5` (`1` for SQLite) | Maximum idle connections |
 
 NodeRun requires `NODERUN_ADMIN_PASSWORD_HASH` at startup. Generate one with `noderun hash-password`; to rotate the admin password, generate a replacement hash, update the environment, and restart NodeRun. Installations upgrading from file-based credentials can copy the existing bcrypt contents of `admin-password` into this variable, restart once, and then remove `admin-password`, `setup-token`, and any `admin-password.init-*` artifacts. `NODERUN_ADMIN_PASSWORD` is no longer supported. For direct remote access, configure both TLS files or terminate TLS in a trusted reverse proxy; plaintext HTTP is suitable for loopback and trusted container/service-network hops. Set `APP_URL` to the external HTTPS URL so cookies are marked `Secure`. When using a reverse proxy, set `NODERUN_TRUST_PROXY=true` only if that proxy strips or overwrites `X-Forwarded-For` and `X-Forwarded-Proto`; otherwise clients can spoof login rate-limit identity.
+
+## Flow security posture
+
+Local filesystem nodes (`file`, `fileIn`, local `fsIn`/`fsOut`, `watch`, and `tail`) are disabled by default. Unlike Node-RED, an unset file root does not mean unrestricted access: affected nodes fail with a filesystem-access-disabled error until the operator sets `NODERUN_FILE_ROOT` to an absolute directory. Operations are then confined inside that directory, including symlink and `..` escape checks. Flows imported from Node-RED that read or write files need this migration step. `NODERUN_FILE_ROOT_UNRESTRICTED=true` restores Node-RED's unrestricted behavior only as an explicit dangerous opt-in and logs a startup warning. Exec nodes also remain disabled unless `NODERUN_ALLOW_EXEC` is enabled.
 
 ## Databases
 
