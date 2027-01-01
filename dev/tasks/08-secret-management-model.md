@@ -1,8 +1,7 @@
 # Task 08 — Secret management model: env-first, fail-closed, no hidden files
 
-Status: implemented, pending PR review (revised 2027-01-01; password side
-originally landed in commit f1409c4 "feat: require provisioned admin password
-hashes")
+Status: implemented (revised 2027-01-01; password side originally landed
+in commit f1409c4 "feat: require provisioned admin password hashes")
 Priority: P0 — architectural decision; blocks/reshapes task 05
 Source: first-run UX review + comparison with `kuikie.com/noderun` prototype
 
@@ -100,7 +99,7 @@ The original problem survives for the **second** secret system only:
 
 ## Implementation status (2027-01-01)
 
-The remainder is implemented in the pending PR:
+The remainder is implemented:
 
 - `internal/secrets` no longer auto-generates or publishes `credentials.key`;
   it decodes explicit configuration or reads the legacy file without creating
