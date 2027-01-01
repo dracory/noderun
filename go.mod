@@ -7,10 +7,10 @@ require (
 	github.com/dracory/env v1.4.0
 	github.com/dracory/envenc v1.5.0
 	github.com/dracory/neat v0.71.0
-	github.com/dracory/nodeadmin v0.34.2-0.20270101140435-6efd35ac4947
-	github.com/dracory/nodebase v0.34.1-0.20270101140801-1e98ab273e8a
-	github.com/dracory/noderunner v0.34.2-0.20270101140935-87ade8baa7fd
-	github.com/dracory/nodestore v0.35.1-0.20270101140452-c669996b6cff
+	github.com/dracory/nodeadmin v0.34.2-0.20270101143021-3096a4e2d1e2
+	github.com/dracory/nodebase v0.34.1-0.20270101143017-19d72fe9e718
+	github.com/dracory/noderunner v0.34.2-0.20270101143144-7dc5d4587400
+	github.com/dracory/nodestore v0.36.0
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.12.3
