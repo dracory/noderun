@@ -1,11 +1,12 @@
 # Task 01 — Public flow endpoint surface for `listener:"main"` nodes
 
-Status: implemented 2027-01-01 (PRs pending merge/release; revised 2026-01-01 after source re-verification;
-re-verified 2027-01-01 against the bumped pins — nodeadmin v0.33.0,
-noderunner v0.34.0: the auth-first dispatch in `admin.ServeHTTP` is
-unchanged and no public-endpoint seam has been added upstream (checked
-`git grep -i publicendpoint v0.33.0`), so the analysis and proposed fix
-stand as written)
+Status: implemented 2027-01-01. Nodeadmin's public endpoint seam is merged
+and released as `v0.34.1`; the remaining auth-challenge hardening is split
+across nodebase, noderunner, and NodeRun PRs pending merge/release:
+<https://github.com/dracory/nodebase/pull/1>,
+<https://github.com/dracory/noderunner/pull/6>, and
+<https://github.com/dracory/noderun/pull/11>. Revised 2026-01-01 after
+source re-verification; re-verified 2027-01-01 against the bumped pins.
 Priority: P0 — blocks real webhook/API use cases
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01);
 revised after re-reading `nodeadmin`/`noderunner` internals.
@@ -147,7 +148,15 @@ before `/*` in the rtr router and the endpoint router already rejects
    credentials; flows needing custom auth implement it in-flow. Note the
    rate-limiting gap (public endpoints currently have none — future work,
    reverse-proxy guidance for now).
-4. Bump NodeRun's `nodeadmin` dependency once released.
+4. Use the released `nodeadmin v0.34.1` dependency.
+5. In `nodebase`, add the optional structural
+   `HTTPAuthChallengeAllowed(*http.Request) bool` host seam. Absent means
+   preserve the historical always-challenge behavior.
+6. In `noderunner`, expose `WorkflowEngine.HTTPAuthChallengePolicy` and
+   implement the nodebase seam, defaulting to allowed when unset.
+7. In NodeRun, wire the challenge policy to the same transport policy that
+   governs Basic credential acceptance, so plaintext remote or untrusted
+   proxied requests fail closed without a Basic credential prompt.
 
 ## Acceptance criteria
 
@@ -155,6 +164,10 @@ before `/*` in the rtr router and the endpoint router already rejects
   path `/hello`) serves `GET /hello` **without** a session cookie.
 - A `submitIn` node with `auth "admin"` still requires valid NodeRun
   admin credentials and stamps `msg.submit.submittedBy`.
+- Failed node authentication emits a Basic challenge only on transports
+  where NodeRun would accept Basic credentials (TLS, direct loopback, or
+  a trusted HTTPS proxy hop); plaintext remote/proxied plaintext requests
+  receive 401 without the credential prompt.
 - No flow route can claim `/api/*`, `/editor`, `/dashboard`, `/css`,
   `/js`, `/favicon.ico` (registration-time error).
 - Unmatched paths fall through to the admin/editor correctly; admin UI

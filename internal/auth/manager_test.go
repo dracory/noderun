@@ -160,6 +160,35 @@ func TestAuthenticateNodeRequestRejectsBadBasicCredentials(t *testing.T) {
 	}
 }
 
+func TestHTTPAuthChallengeAllowedMatchesCredentialTransportPolicy(t *testing.T) {
+	m := newTestManager(t)
+
+	directLoopback := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	directLoopback.RemoteAddr = "127.0.0.1:43210"
+	if !m.HTTPAuthChallengeAllowed(directLoopback) {
+		t.Fatal("direct loopback should allow a Basic challenge")
+	}
+
+	plaintextRemote := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	plaintextRemote.RemoteAddr = "192.0.2.10:43210"
+	if m.HTTPAuthChallengeAllowed(plaintextRemote) {
+		t.Fatal("plaintext remote transport must not allow a Basic challenge")
+	}
+
+	proxiedLoopback := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	proxiedLoopback.RemoteAddr = "127.0.0.1:43210"
+	proxiedLoopback.Header.Set("X-Forwarded-Proto", "http")
+	if m.HTTPAuthChallengeAllowed(proxiedLoopback) {
+		t.Fatal("proxied plaintext transport must not allow a Basic challenge")
+	}
+
+	m.trustProxy = true
+	proxiedLoopback.Header.Set("X-Forwarded-Proto", "https")
+	if !m.HTTPAuthChallengeAllowed(proxiedLoopback) {
+		t.Fatal("trusted HTTPS proxy hop should allow a Basic challenge")
+	}
+}
+
 func mustParseURL(t *testing.T, raw string) *url.URL {
 	t.Helper()
 	u, err := url.Parse(raw)

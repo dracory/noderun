@@ -166,6 +166,7 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	engine := noderunner.NewWorkflowEngine()
 	engine.RunnerID = instanceRunnerID(cfg)
 	engine.RunnerVersion = config.Version
+	engine.HTTPAuthChallengePolicy = authManager.HTTPAuthChallengeAllowed
 	admin, err := nodeadmin.New(nodeadmin.Options{
 		Store:             nodeStore,
 		Engine:            engine,

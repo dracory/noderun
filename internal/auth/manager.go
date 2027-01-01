@@ -415,6 +415,15 @@ func (m *Manager) secureNodeCredentialTransport(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// HTTPAuthChallengeAllowed reports whether a failed node endpoint
+// authentication may advertise HTTP Basic. It intentionally shares the
+// transport policy with Basic credential acceptance so plaintext remote or
+// proxied-plaintext requests are rejected without prompting users to send
+// reusable admin credentials over an unsafe connection.
+func (m *Manager) HTTPAuthChallengeAllowed(r *http.Request) bool {
+	return m.secureNodeCredentialTransport(r)
+}
+
 // AuthenticateNodeRequest authenticates node-served endpoints that opt into
 // admin credentials. An authenticated admin session is accepted first;
 // otherwise HTTP Basic must use username "admin" and the provisioned admin

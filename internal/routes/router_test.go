@@ -290,6 +290,9 @@ func TestSubmitEndpointAcceptsBasicAdminCredentials(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("wrong-password submit status = %d, want 401", resp.StatusCode)
 	}
+	if got := resp.Header.Get("WWW-Authenticate"); got == "" {
+		t.Fatal("direct loopback should receive a Basic challenge")
+	}
 
 	req, err = http.NewRequest(http.MethodPost, server.URL+"/upload-basic?filename=hello.txt", strings.NewReader("hello"))
 	if err != nil {
@@ -307,6 +310,33 @@ func TestSubmitEndpointAcceptsBasicAdminCredentials(t *testing.T) {
 	}
 	if got := awaitSubmittedBy(t, a, "wf-submit-basic-auth"); got != "admin" {
 		t.Fatalf("submittedBy = %v, want admin", got)
+	}
+}
+
+func TestSubmitEndpointSuppressesBasicChallengeOnProxiedPlaintext(t *testing.T) {
+	a := newTestApp(t)
+	defer func() { _ = a.Close() }()
+	deploySubmitAuthFlow(t, a, "wf-submit-no-challenge", "/upload-no-challenge")
+
+	server := httptest.NewServer(Router(a))
+	defer server.Close()
+
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/upload-no-challenge?filename=hello.txt", strings.NewReader("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	req.Header.Set("X-Forwarded-Proto", "http")
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("proxied plaintext POST failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("proxied plaintext submit status = %d, want 401", resp.StatusCode)
+	}
+	if got := resp.Header.Get("WWW-Authenticate"); got != "" {
+		t.Fatalf("proxied plaintext must not receive a Basic challenge, got %q", got)
 	}
 }
 
