@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,6 +27,7 @@ import (
 	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
 	"github.com/dracory/noderun/internal/routes"
+	"github.com/dracory/noderun/internal/secrets"
 	"golang.org/x/term"
 )
 
@@ -45,6 +48,8 @@ func runCLI(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 			return 1
 		case "migrate-database":
 			return runMigrateDatabase(args[1:], stdout, stderr)
+		case "rotate-credentials":
+			return runRotateCredentials(args[1:], stdin, stdout, stderr)
 		case "help", "--help", "-h":
 			printUsage(stdout)
 			return 0
@@ -80,6 +85,7 @@ func printUsage(w io.Writer) {
   noderun version
   noderun hash-password
   noderun migrate-database [--data-dir DIR]
+  noderun rotate-credentials [--data-dir DIR] [--dry-run] [--new-key-env NAME | --new-key-file PATH | --new-key-stdin]
 
 With no configuration, noderun serves the admin on 127.0.0.1:8080 using SQLite
 in the operating system's per-user data directory.
@@ -138,6 +144,149 @@ func runMigrateDatabase(args []string, stdout, stderr io.Writer) int {
 	}
 	_, _ = fmt.Fprintln(stdout, "database migrations completed")
 	return 0
+}
+
+func runRotateCredentials(args []string, stdin *os.File, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("rotate-credentials", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dataDirFlag := fs.String("data-dir", "", "data directory")
+	dryRun := fs.Bool("dry-run", false, "count rows without rewriting them")
+	newKeyEnv := fs.String("new-key-env", "", "environment variable containing the new credential key")
+	newKeyFile := fs.String("new-key-file", "", "owner-only file containing the new credential key")
+	newKeyStdin := fs.Bool("new-key-stdin", false, "read the new credential key from stdin")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintf(stderr, "rotate-credentials does not accept positional arguments\n")
+		return 2
+	}
+
+	keyText, err := readNewCredentialKey(stdin, stderr, *newKeyEnv, *newKeyFile, *newKeyStdin)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun rotate-credentials:", err)
+		return 2
+	}
+	newKey, err := secrets.DecodeKey(keyText)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun rotate-credentials: new key:", err)
+		return 2
+	}
+	cfg, err := config.NewFromEnv(config.Overrides{DataDir: *dataDirFlag})
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun rotate-credentials:", err)
+		return 1
+	}
+	result, err := app.RotateCredentials(context.Background(), cfg, newKey, !*dryRun)
+	if err != nil {
+		if result != nil && result.Stats != nil {
+			_, _ = fmt.Fprintf(stderr, "credential rotation incomplete: total=%d current=%d stale=%d resealed=%d failed=%d remaining=%d new_keyid=%s\n",
+				result.Stats.Total, result.Stats.Current, result.Stats.Stale, result.Stats.Resealed, result.Stats.Failed, result.Stats.Remaining, result.CurrentKeyID)
+		}
+		_, _ = fmt.Fprintln(stderr, "noderun rotate-credentials:", err)
+		return 1
+	}
+	if result == nil || result.Stats == nil {
+		_, _ = fmt.Fprintln(stderr, "noderun rotate-credentials: rotation returned no statistics")
+		return 1
+	}
+
+	if *dryRun {
+		_, _ = fmt.Fprintf(stdout, "credential rotation dry run: total=%d current=%d stale=%d new_keyid=%s\n",
+			result.Stats.Total, result.Stats.Current, result.Stats.Stale, result.CurrentKeyID)
+		return 0
+	}
+
+	_, _ = fmt.Fprintf(stdout, "credential rotation complete: total=%d current=%d stale=%d resealed=%d failed=%d remaining=%d new_keyid=%s\n",
+		result.Stats.Total, result.Stats.Current, result.Stats.Stale, result.Stats.Resealed, result.Stats.Failed, result.Stats.Remaining, result.CurrentKeyID)
+	_, _ = fmt.Fprintln(stdout, "set this configuration before restarting NodeRun:")
+	_, _ = fmt.Fprintf(stdout, "%s='%s'\n", config.KEY_CREDENTIALS_KEY, hex.EncodeToString(newKey))
+	_, _ = fmt.Fprintf(stdout, "%s='{\"%s\":\"%s\"}'\n", config.KEY_CREDENTIALS_KEYRING, result.RetiredKeyID, result.RetiredKeyringValue)
+	_, _ = fmt.Fprintf(stdout, "after verifying the restarted instance, remove the retired key by clearing %s\n", config.KEY_CREDENTIALS_KEYRING)
+	return 0
+}
+
+func readNewCredentialKey(stdin *os.File, stderr io.Writer, envName, filePath string, useStdin bool) (string, error) {
+	sources := 0
+	for _, selected := range []bool{envName != "", filePath != "", useStdin} {
+		if selected {
+			sources++
+		}
+	}
+	if sources > 1 {
+		return "", errors.New("choose only one new-key source")
+	}
+	if envName != "" {
+		value, ok := os.LookupEnv(envName)
+		if !ok || value == "" {
+			return "", fmt.Errorf("environment variable %s is not set", envName)
+		}
+		return value, nil
+	}
+	if filePath != "" {
+		return readNewCredentialKeyFile(filePath)
+	}
+	if useStdin {
+		if stdin == nil {
+			return "", errors.New("stdin is not available")
+		}
+		return readNewCredentialKeyStdin(stdin)
+	}
+	if value, ok := os.LookupEnv(config.KEY_CREDENTIALS_NEW_KEY); ok && value != "" {
+		return value, nil
+	}
+	if stdin == nil {
+		return "", fmt.Errorf("new key required; set %s, use --new-key-env, --new-key-file, or --new-key-stdin", config.KEY_CREDENTIALS_NEW_KEY)
+	}
+	if term.IsTerminal(int(stdin.Fd())) {
+		_, _ = fmt.Fprint(stderr, "New credential key: ")
+		key, err := term.ReadPassword(int(stdin.Fd()))
+		_, _ = fmt.Fprintln(stderr)
+		if err != nil {
+			return "", err
+		}
+		if len(key) == 0 {
+			return "", errors.New("new key is empty")
+		}
+		return string(key), nil
+	}
+	return readNewCredentialKeyStdin(stdin)
+}
+
+func readNewCredentialKeyStdin(stdin *os.File) (string, error) {
+	reader := bufio.NewReader(stdin)
+	key, err := readLine(reader)
+	if err != nil {
+		return "", err
+	}
+	if key == "" {
+		return "", errors.New("new key is empty; pipe it on stdin or use another key source")
+	}
+	return key, nil
+}
+
+func readNewCredentialKeyFile(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("read new key file: %w", err)
+	}
+	if info.IsDir() {
+		return "", errors.New("new key file is a directory")
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("new key file %q permissions must not allow group or other access", path)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read new key file: %w", err)
+	}
+	if len(contents) == 0 {
+		return "", errors.New("new key file is empty")
+	}
+	return string(contents), nil
 }
 
 func readLine(input *bufio.Reader) (string, error) {

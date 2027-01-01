@@ -10,7 +10,7 @@ require (
 	github.com/dracory/nodeadmin v0.37.1-0.20270101215632-aa2004ededd0
 	github.com/dracory/nodebase v0.37.1-0.20270101215309-51c2b0c5eacd
 	github.com/dracory/noderunner v0.37.1-0.20270101215605-9c9338bf7b22
-	github.com/dracory/nodestore v0.37.0
+	github.com/dracory/nodestore v0.38.0
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.12.3

@@ -51,6 +51,7 @@ func appConfig(env *envValidator) appSettings {
 		debug:                  env.GetBool(KEY_APP_DEBUG),
 		dataDir:                dataDir,
 		credentialsKey:         secretString(KEY_CREDENTIALS_KEY),
+		credentialsKeyring:     secretString(KEY_CREDENTIALS_KEYRING),
 		adminPassword:          secretString(KEY_ADMIN_PASSWORD),
 		adminPasswdHash:        env.GetString(KEY_ADMIN_PASSWORD_HASH),
 		tlsCertFile:            tlsCertFile,
@@ -89,6 +90,7 @@ type appSettings struct {
 	debug                  bool
 	dataDir                string
 	credentialsKey         string
+	credentialsKeyring     string
 	adminPassword          string
 	adminPasswdHash        string
 	tlsCertFile            string
