@@ -17,9 +17,9 @@ time by `nodeadmin`'s endpoint router, PostgreSQL schema metadata follows wrappe
 connections' custom `search_path` in `neat` v0.70.0, and MySQL workflow templates use
 wide attribute storage with atomic workflow imports through `entitystore`
 v1.29.1 and `nodestore` v0.33.1. Endpoint router locks, deployment rollback,
-inactive-webhook fallback responses, and lease reconciliation are fixed through
-`nodeadmin` v0.32.1 and `noderunner` v0.32.2. Those completed entries are no
-longer tracked here.
+inactive-webhook fallback responses, lease reconciliation, and failover stop/recovery
+ordering are fixed through `nodeadmin` v0.33.0, `noderunner` v0.34.0, and
+`nodestore` v0.34.0. Those completed entries are no longer tracked here.
 
 ## 1. Decide policy before changing code
 
