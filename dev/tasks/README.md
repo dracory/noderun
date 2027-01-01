@@ -11,26 +11,27 @@ PR #11), **02** nodebase contrib packs (PR #12), **03** `global.base_url`
 seeding (PR #13), **04** engine safety knobs (upstream three-state
 `FileAccessMode` in `nodebase`, deny-by-default file nodes, operator
 knobs `NODERUN_FILE_ROOT`/`NODERUN_FILE_ROOT_UNRESTRICTED`/
-`NODERUN_ALLOW_EXEC`/`NODERUN_MAX_STEPS`), and **05** credential keyring
+`NODERUN_ALLOW_EXEC`/`NODERUN_MAX_STEPS`), **05** credential keyring
 rotation (`NODERUN_CREDENTIALS_KEYRING` plus the offline
 `rotate-credentials` command, using tagged raw-key keyring parsing added
 upstream in nodestore PR #8), and **09** security policy decisions (all
-four decided and implemented: split plaintext policies with
+four decided and implemented: split plaintext transport policy with
 `NODERUN_ALLOW_INSECURE_HTTP`, tri-state `NODERUN_SECURE_COOKIES`,
 admin-session-cookie redaction in flow metadata via upstream
 `nodebase`/`noderunner` seam with `NODERUN_EXPOSE_ADMIN_SESSION_COOKIE`
-escape hatch, and configurable `NODERUN_HTTP_WRITE_TIMEOUT_SECONDS`).
+escape hatch, and configurable `NODERUN_HTTP_WRITE_TIMEOUT_SECONDS`,
+PR #16).
 
 **Follow-up owed on tasks 04 and 09:** NodeRun's `go.mod` currently pins
 nodebase/noderunner/nodeadmin to pseudo-versions (`v0.37.1-0.20270101…`)
-because no upstream release contains the `FileAccessMode` or
-cookie-redaction changes yet.
-Once upstream releases are cut (v0.38.x or whatever the versions become),
-bump the pins to release tags — this is a deliberate, owner-approved
-deviation from the "release tags before merge" rule and should not
-linger indefinitely. Also outstanding: the kuikie prototype consumes
-these libraries and relied on empty-root-means-unrestricted; its
-deployments must opt in explicitly when it next upgrades.
+because no upstream release contains the `FileAccessMode` and
+cookie-redaction changes yet. Once upstream releases are cut (v0.38.x or
+whatever the versions become), bump the pins to release tags — this is a
+deliberate, owner-approved deviation from the "release tags before merge"
+rule and should not linger indefinitely. Also outstanding: the kuikie
+prototype consumes these libraries and relied on
+empty-root-means-unrestricted; its deployments must opt in explicitly when
+it next upgrades.
 
 | # | Task | Priority | Theme |
 |---|------|----------|-------|
@@ -52,13 +53,10 @@ Parallelizable: 06 and 07.
 
 ## Cross-cutting notes
 
-- Task 04 and parts of 09 require upstream changes in
-  `nodebase`/`noderunner`/`nodestore`/`nodeadmin`; those live in sibling
-  repos under `D:\PROJECTs\_modules_dracory\` and should land there
-  first, then bump NodeRun's `go.mod`. (Task 01 showed the path:
-  upstream seam first, release, then integrate.) Note the kuikie
-  prototype is a downstream consumer affected by task 04's breaking
-  `FileRoot` semantic change — coordinate.
+- Upstream-dependent work lands in
+  `nodebase`/`noderunner`/`nodestore`/`nodeadmin` first, then NodeRun's
+  `go.mod` is bumped. (Task 01 showed the path: upstream seam first,
+  release, then integrate.)
 - Current dependency pins (2027-01-01): nodeadmin, noderunner, and
   nodebase are post-v0.37.0 pseudo-versions pending upstream releases;
   nodestore v0.38.0, entitystore v1.29.2, and neat v0.71.0 are release
