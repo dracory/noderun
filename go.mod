@@ -7,9 +7,10 @@ require (
 	github.com/dracory/env v1.4.0
 	github.com/dracory/envenc v1.5.0
 	github.com/dracory/neat v0.71.0
-	github.com/dracory/nodeadmin v0.34.1
-	github.com/dracory/noderunner v0.34.1
-	github.com/dracory/nodestore v0.34.0
+	github.com/dracory/nodeadmin v0.36.0
+	github.com/dracory/nodebase v0.34.1
+	github.com/dracory/noderunner v0.34.2-0.20270101165957-a2ad4ad72bfa
+	github.com/dracory/nodestore v0.37.0
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.12.3
@@ -42,7 +43,6 @@ require (
 	github.com/dracory/dataobject v1.8.1 // indirect
 	github.com/dracory/hb v1.88.0 // indirect
 	github.com/dracory/llm v1.10.0 // indirect
-	github.com/dracory/nodebase v0.34.0 // indirect
 	github.com/dracory/websrv v0.4.0 // indirect
 	github.com/dromara/carbon/v2 v2.7.3 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
@@ -69,6 +69,8 @@ require (
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-runewidth v0.0.34 // indirect
+	github.com/mmcdole/gofeed v1.7.0 // indirect
+	github.com/mmcdole/goxpp/v2 v2.0.0 // indirect
 	github.com/ncruces/go-strftime v1.3.0 // indirect
 	github.com/pkg/sftp v1.13.13 // indirect
 	github.com/redis/go-redis/v9 v9.24.1 // indirect
