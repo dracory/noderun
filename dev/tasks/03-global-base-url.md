@@ -1,6 +1,6 @@
 # Task 03 — Set `global.base_url` engine context from `APP_URL`
 
-Status: proposed (re-verified 2027-01-01 at the current pin:
+Status: in progress (re-verified 2027-01-01 at the current pin:
 `ResolvedContextStore` present in noderunner v0.37.0 — analysis stands)
 Priority: P1 — small change, unblocks imported flows that build absolute URLs
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01)
@@ -29,6 +29,21 @@ relative-or-broken URLs — a silent failure that's hard to debug.
 
 On startup, NodeRun seeds the workflow engine's global context with the
 canonical external base URL so flows can rely on `base_url`.
+
+## Implementation plan
+
+1. Seed `global.base_url` in `app.New` immediately after `nodeadmin.New`
+   returns, because `nodeadmin.New` installs the persistent context store
+   that must receive the value.
+2. Log and continue if the context write fails so context persistence cannot
+   prevent the otherwise healthy application from starting.
+3. Add a regression test that constructs the app with the standard SQLite
+   test config and reads `base_url` through `engine.ResolvedContextStore()`.
+4. Confirm the derived `APP_URL` rewrite for listener port `0` still happens
+   before `app.New`, documenting the ordering and multi-instance overwrite
+   semantics near the seeding code.
+5. Run focused app tests, then the repository's formatting, vet, test, lint,
+   and build checks before opening the PR.
 
 ## Work items
 

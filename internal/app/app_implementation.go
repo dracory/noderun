@@ -18,6 +18,7 @@ import (
 	"github.com/dracory/entitystore"
 	neatdatabase "github.com/dracory/neat/database"
 	"github.com/dracory/nodeadmin"
+	"github.com/dracory/nodebase"
 	"github.com/dracory/noderunner"
 	"github.com/dracory/nodestore"
 )
@@ -181,6 +182,15 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	if err != nil {
 		_ = neatDB.Close()
 		return nil, fmt.Errorf("node admin: %w", err)
+	}
+
+	// nodeadmin.New installs the persistent context store, so seed only after
+	// it returns; writing earlier would target the memory store it replaces.
+	// runServer resolves port-0 APP_URL before app.New. Every boot rewrites the
+	// value, so instances sharing one database must use the same canonical
+	// APP_URL, and flow writes to global.base_url are overwritten on restart.
+	if err := engine.ResolvedContextStore().SetContext(nodebase.ContextScopeGlobal, "", "base_url", cfg.GetAppUrl()); err != nil {
+		logger.Warn("failed to set global.base_url", "error", err)
 	}
 
 	a := &appImplementation{
