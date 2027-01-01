@@ -8,7 +8,7 @@ require (
 	github.com/dracory/envenc v1.5.0
 	github.com/dracory/neat v0.71.0
 	github.com/dracory/nodeadmin v0.34.1
-	github.com/dracory/noderunner v0.34.1-0.20270101112859-6c3b7d0566cc
+	github.com/dracory/noderunner v0.34.1-0.20270101113657-6fd1879f01d6
 	github.com/dracory/nodestore v0.34.0
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
@@ -42,7 +42,7 @@ require (
 	github.com/dracory/dataobject v1.8.1 // indirect
 	github.com/dracory/hb v1.88.0 // indirect
 	github.com/dracory/llm v1.10.0 // indirect
-	github.com/dracory/nodebase v0.32.2-0.20270101112803-e4e5ef30682d // indirect
+	github.com/dracory/nodebase v0.34.0 // indirect
 	github.com/dracory/websrv v0.4.0 // indirect
 	github.com/dromara/carbon/v2 v2.7.3 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
