@@ -168,6 +168,20 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	engine.RunnerID = instanceRunnerID(cfg)
 	engine.RunnerVersion = config.Version
 	engine.HTTPAuthChallengePolicy = authManager.HTTPAuthChallengeAllowed
+
+	// Install the persistent context store before nodeadmin.New starts
+	// ResumeDeployed; nodeadmin preserves a caller-supplied ContextStore.
+	// Seed before resume so On Start scripts see the current APP_URL. runServer
+	// resolves port-0 APP_URL before app.New. Every boot rewrites the value,
+	// so instances sharing one database must use the same canonical APP_URL,
+	// and flow writes to global.base_url are overwritten on restart.
+	if err := engine.ConfigureEntityContextStore(nodeStore); err != nil {
+		logger.Warn("failed to configure persistent context store", "error", err)
+	}
+	if err := engine.ResolvedContextStore().SetContext(nodebase.ContextScopeGlobal, "", "base_url", cfg.GetAppUrl()); err != nil {
+		logger.Warn("failed to set global.base_url", "error", err)
+	}
+
 	admin, err := nodeadmin.New(nodeadmin.Options{
 		Store:             nodeStore,
 		Engine:            engine,
@@ -182,15 +196,6 @@ func New(cfg config.ConfigInterface) (AppInterface, error) {
 	if err != nil {
 		_ = neatDB.Close()
 		return nil, fmt.Errorf("node admin: %w", err)
-	}
-
-	// nodeadmin.New installs the persistent context store, so seed only after
-	// it returns; writing earlier would target the memory store it replaces.
-	// runServer resolves port-0 APP_URL before app.New. Every boot rewrites the
-	// value, so instances sharing one database must use the same canonical
-	// APP_URL, and flow writes to global.base_url are overwritten on restart.
-	if err := engine.ResolvedContextStore().SetContext(nodebase.ContextScopeGlobal, "", "base_url", cfg.GetAppUrl()); err != nil {
-		logger.Warn("failed to set global.base_url", "error", err)
 	}
 
 	a := &appImplementation{
