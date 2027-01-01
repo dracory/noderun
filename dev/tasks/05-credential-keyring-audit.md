@@ -44,6 +44,50 @@ Zero-downtime credential key rotation: expose the keyring in config, add
 a CLI rotation command wrapping `CredentialRotateKeys`, document the
 procedure.
 
+## Implementation plan (2027-01-01)
+
+Verification exposed one blocker in the original design:
+`nodestore.ParseCredentialKeyring` is passphrase-only, while NodeRun's
+current key (`NODERUN_CREDENTIALS_KEY` and legacy `credentials.key`) is
+raw 32-byte key material. A raw AES key generally has no known passphrase
+preimage, so the passphrase-only JSON cannot represent the retiring key
+and cannot support a real NodeRun rotation transition.
+
+Implementation therefore proceeds in this order:
+
+1. **nodestore upstream first:** extend the canonical
+   `ParseCredentialKeyring` format with explicitly tagged raw-key values
+   (`hex:`, `base64:`, `raw:`) plus explicit `passphrase:` while keeping
+   unprefixed values backward-compatible passphrases. Validate the keyid
+   against the resulting key bytes exactly as today. This keeps one
+   upstream-defined keyring format rather than inventing a NodeRun-only
+   format.
+2. **NodeRun config:** add `NODERUN_CREDENTIALS_KEYRING`, preserve its
+   whitespace/encoded forms like other secrets, parse it through
+   `nodestore.ParseCredentialKeyring`, and construct
+   `NewKeyringCredentialCipher` when non-empty. Empty keyrings keep the
+   existing single-key cipher behavior. Bad JSON, bad key encodings, or
+   keyid mismatches fail startup before store construction.
+3. **Shared cipher/store wiring:** centralize credential cipher
+   construction so normal startup and the rotation command load the
+   current key and keyring identically. Rotation opens the configured
+   database and entity/node stores without starting the HTTP server or
+   workflow engine.
+4. **`noderun rotate-credentials`:** offline command; accepts the new
+   key only through `NODERUN_CREDENTIALS_NEW_KEY`, a named environment
+   variable, an owner-only key file, stdin, or hidden interactive input —
+   never argv. It builds a transition ring containing the old raw key,
+   runs `CredentialRotateKeys` (with `--dry-run` support), reports only
+   fingerprints/counts in operational messages, and prints the exact
+   operator configuration for the new current key plus the tagged
+   retired-key keyring entry. It never writes secret configuration.
+5. **Docs/tests:** document the stop → rotate → update env → start
+   procedure, the canonical keyring JSON format, and cleanup of retired
+   entries after zero rows remain. Tests cover startup failure, old-key
+   decryption through the ring, rotation happy path/incomplete behavior,
+   input-source validation, and absence of stored credential values in
+   command output.
+
 ## Work items
 
 1. Config: add `NODERUN_CREDENTIALS_KEYRING` — JSON object
