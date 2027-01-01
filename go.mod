@@ -8,7 +8,7 @@ require (
 	github.com/dracory/neat v0.70.0
 	github.com/dracory/nodeadmin v0.32.0
 	github.com/dracory/noderunner v0.32.0
-	github.com/dracory/nodestore v0.33.0
+	github.com/dracory/nodestore v0.33.1
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.12.3

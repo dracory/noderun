@@ -66,8 +66,8 @@ github.com/dracory/nodebase v0.32.1 h1:AUlwDUNzVEaKDOPd2nF0rsWHTFQro8GlBfJSSmKm1
 github.com/dracory/nodebase v0.32.1/go.mod h1:5JpxV15jKXQGMh0tToy/J11IxwyoOuaZGXgO7/RoIgs=
 github.com/dracory/noderunner v0.32.0 h1:L0eKE3IKxgvDBlIg60GVm2w6UE7ympKHz9AhcLn+Qos=
 github.com/dracory/noderunner v0.32.0/go.mod h1:jj3+U4ouCA0/DaTeD/gyoaSrN2AKw3ciloN/jkBOPls=
-github.com/dracory/nodestore v0.33.0 h1:bjmvrnOi5+cm1+ajBXNY3kSpB+hQqTjL/lxJPUDoHzA=
-github.com/dracory/nodestore v0.33.0/go.mod h1:RdhJD1ghf++/WvP87Q1Nke5PGg+x5ur5IvnDVtXKleI=
+github.com/dracory/nodestore v0.33.1 h1:b6aXAkCrpkmj1hIep+wwdSJ3TzT9sVEO+/U9Q161zDs=
+github.com/dracory/nodestore v0.33.1/go.mod h1:RdhJD1ghf++/WvP87Q1Nke5PGg+x5ur5IvnDVtXKleI=
 github.com/dracory/rtr v1.11.0 h1:WiiteZyekfSAJEXIcaxNbKyWtFn1UUG/+3L57cH1XUg=
 github.com/dracory/rtr v1.11.0/go.mod h1:+NSbnvtDXZ0PufgbJeHR7nPP1MTUgTrBUjBipHrEXCs=
 github.com/dracory/websrv v0.4.0 h1:n0p0ZkvIK5P5XBSINPzibYJiSJoPoqJ8iDN3tGAlWtU=
