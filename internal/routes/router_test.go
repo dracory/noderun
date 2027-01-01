@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -8,11 +9,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dracory/noderun/internal/app"
 	"github.com/dracory/noderun/internal/auth"
 	"github.com/dracory/noderun/internal/config"
 
+	"github.com/dracory/nodestore"
 	"github.com/dracory/rtr"
 	_ "modernc.org/sqlite"
 )
@@ -94,6 +97,137 @@ func authenticatedServer(t *testing.T, handler http.Handler) (*httptest.Server, 
 		t.Fatalf("login did not reach admin, status %d", resp.StatusCode)
 	}
 	return server, client
+}
+
+func deployWorkflow(t *testing.T, a app.AppInterface, workflow nodestore.WorkflowInterface) {
+	t.Helper()
+	if _, err := a.GetWorkflowEngine().DeployWorkflow(context.Background(), workflow, nil); err != nil {
+		t.Fatalf("deploy workflow %s: %v", workflow.GetID(), err)
+	}
+	t.Cleanup(func() { _ = a.GetWorkflowEngine().StopWorkflow(workflow.GetID()) })
+}
+
+func deployHTTPTriggerFlow(t *testing.T, a app.AppInterface, workflowID, path string) {
+	t.Helper()
+	workflow := nodestore.NewWorkflow(workflowID).SetID(workflowID).SetNodes([]nodestore.NodeInterface{
+		nodestore.NewNode("trigger", "httpTrigger").SetData(map[string]interface{}{
+			"method":   "GET",
+			"path":     path,
+			"listener": "main",
+		}),
+		nodestore.NewNode("echo", "function").SetData(map[string]interface{}{
+			"func": "msg.payload = msg.req; return msg;",
+		}),
+		nodestore.NewNode("response", "httpResponse").SetData(map[string]interface{}{}),
+	}).SetEdges([]nodestore.EdgeInterface{
+		nodestore.NewEdge("e1", "trigger", "echo"),
+		nodestore.NewEdge("e2", "echo", "response"),
+	})
+	deployWorkflow(t, a, workflow)
+}
+
+func TestPublicFlowEndpointServesWithoutSession(t *testing.T) {
+	a := newTestApp(t)
+	defer func() { _ = a.Close() }()
+	deployHTTPTriggerFlow(t, a, "wf-public-endpoint", "/hello")
+
+	server := httptest.NewServer(Router(a))
+	defer server.Close()
+	anonymousClient := &http.Client{}
+
+	resp, err := anonymousClient.Get(server.URL + "/hello")
+	if err != nil {
+		t.Fatalf("GET /hello failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("public flow endpoint status = %d, want 200", resp.StatusCode)
+	}
+
+	resp, err = anonymousClient.Get(server.URL + "/missing")
+	if err != nil {
+		t.Fatalf("GET /missing failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unmatched path must fall through to authenticated admin, got %d", resp.StatusCode)
+	}
+
+	if err := a.GetWorkflowEngine().StopWorkflow("wf-public-endpoint"); err != nil {
+		t.Fatalf("stop workflow: %v", err)
+	}
+	resp, err = anonymousClient.Get(server.URL + "/hello")
+	if err != nil {
+		t.Fatalf("GET stopped /hello failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("stopped endpoint must unregister and fall through, got %d", resp.StatusCode)
+	}
+}
+
+func TestSubmitEndpointKeepsPerNodeAdminAuth(t *testing.T) {
+	a := newTestApp(t)
+	defer func() { _ = a.Close() }()
+	workflow := nodestore.NewWorkflow("wf-submit-auth").SetID("wf-submit-auth").SetNodes([]nodestore.NodeInterface{
+		nodestore.NewNode("submit", "submitIn").SetData(map[string]interface{}{
+			"path":     "/upload",
+			"listener": "main",
+			"auth":     "admin",
+		}),
+		nodestore.NewNode("queue", "queue").SetData(map[string]interface{}{
+			"hold": true, "backend": "dir", "dir": t.TempDir(),
+		}),
+	}).SetEdges([]nodestore.EdgeInterface{
+		nodestore.NewEdge("e1", "submit", "queue"),
+	})
+	deployWorkflow(t, a, workflow)
+
+	server, authenticatedClient := authenticatedServer(t, Router(a))
+	defer server.Close()
+	anonymousClient := &http.Client{}
+
+	resp, err := anonymousClient.Get(server.URL + "/upload")
+	if err != nil {
+		t.Fatalf("GET /upload failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("wrong method on public submit path = %d, want 405", resp.StatusCode)
+	}
+
+	resp, err = anonymousClient.Post(server.URL+"/upload?filename=hello.txt", "text/plain", strings.NewReader("hello"))
+	if err != nil {
+		t.Fatalf("anonymous POST /upload failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous submit status = %d, want 401", resp.StatusCode)
+	}
+
+	resp, err = authenticatedClient.Post(server.URL+"/upload?filename=hello.txt", "text/plain", strings.NewReader("hello"))
+	if err != nil {
+		t.Fatalf("authenticated POST /upload failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated submit status = %d, want 200", resp.StatusCode)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if queue, ok := a.GetWorkflowEngine().QueueHandle("wf-submit-auth", "queue"); ok {
+			if items := queue.Items(); len(items) > 0 {
+				submit, _ := items[0].Payload.GetMetadata()["submit"].(map[string]interface{})
+				if submit["submittedBy"] == "admin" {
+					return
+				}
+				t.Fatalf("submittedBy = %v, want admin", submit["submittedBy"])
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("no submitted message reached the queue")
 }
 
 func TestRootEndpointServesAdmin(t *testing.T) {

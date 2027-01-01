@@ -1,6 +1,6 @@
 # Task 01 — Public flow endpoint surface for `listener:"main"` nodes
 
-Status: proposed (revised 2026-01-01 after source re-verification;
+Status: in progress (implementation planned 2027-01-01; revised 2026-01-01 after source re-verification;
 re-verified 2027-01-01 against the bumped pins — nodeadmin v0.33.0,
 noderunner v0.34.0: the auth-first dispatch in `admin.ServeHTTP` is
 unchanged and no public-endpoint seam has been added upstream (checked
@@ -92,6 +92,35 @@ catch-all, using the fallthrough predicate to delegate unmatched paths to
 `admin.ServeHTTP`. The auth routes (`/api/auth/*`) are already registered
 before `/*` in the rtr router and the endpoint router already rejects
 `/api` prefixes, so flow routes cannot shadow auth.
+
+## Implementation plan
+
+1. Land the upstream seam in `nodeadmin` first: export a public endpoint
+   handler interface with `ServeHTTP` plus `Matches(*http.Request) bool`,
+   implement it on the existing `endpointRouter`, and expose it as
+   `PublicEndpoints()` from the admin instance. `Matches` means "would
+   claim this request", including a path match with the wrong method, so
+   public mounting preserves the router's existing 405 behavior.
+2. Keep all endpoint registration exactly where it is
+   (`engine.HTTPRouter = a.endpoints`). Add nodeadmin tests for anonymous
+   public serving, unmatched fallthrough detection, method-mismatch 405,
+   wildcard path values, reserved prefixes, and unregister behavior.
+3. In NodeRun, replace the direct admin catch-all handler with a small
+   composition handler: matching public endpoint requests serve without
+   admin authentication; every other request delegates unchanged to
+   `admin.ServeHTTP`, which still applies login/auth first.
+4. Add NodeRun router tests proving an unauthenticated request reaches a
+   mounted public endpoint, unmatched paths still require authentication,
+   and authenticated admin behavior is unchanged.
+5. Document the security model in the README, including the warning that
+   deployed flow endpoints are public by default, `submitIn auth "admin"`
+   still uses NodeRun credentials, custom auth belongs in the flow, and
+   internet-facing installations should use a reverse proxy/TLS and their
+   own rate limiting.
+6. Verify both repositories with gofmt, tests, vet, and lint. Until a new
+   nodeadmin release exists, NodeRun integration pins the upstream PR
+   commit as a Go pseudo-version so CI is reproducible; replace that pin
+   with the tagged release once nodeadmin is released.
 
 ## Work items
 

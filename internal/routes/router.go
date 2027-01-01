@@ -105,11 +105,19 @@ func globalMiddlewares(app app.AppInterface) []rtr.MiddlewareInterface {
 func routes(app app.AppInterface) []rtr.RouteInterface {
 	admin := app.GetNodeAdmin()
 	authManager := app.GetAuthManager()
+	publicEndpoints := admin.PublicEndpoints()
+	adminWithPublicEndpoints := func(w http.ResponseWriter, r *http.Request) {
+		if publicEndpoints.Matches(r) {
+			publicEndpoints.ServeHTTP(w, r)
+			return
+		}
+		admin.ServeHTTP(w, r)
+	}
 	return []rtr.RouteInterface{
 		rtr.Get(auth.LoginPath, authManager.LoginHandler),
 		rtr.Post(auth.LoginPath, authManager.LoginHandler),
 		rtr.NewRoute().SetPath(auth.LogoutPath).SetHandler(authManager.LogoutHandler),
-		rtr.NewRoute().SetPath("/*").SetHandler(admin.ServeHTTP),
+		rtr.NewRoute().SetPath("/*").SetHandler(adminWithPublicEndpoints),
 	}
 }
 

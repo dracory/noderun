@@ -61,6 +61,14 @@ Open <http://127.0.0.1:8080> and log in with the password used to generate the h
 
 The editor loads Vue, Bootstrap, and the flow editor from public CDNs. The browser therefore needs internet access even though NodeRun itself is self-contained.
 
+## Flow HTTP endpoints
+
+`httpTrigger` and `submitIn` nodes configured with `listener: "main"` serve on NodeRun's root HTTP surface. They are public by default, matching Node-RED's `http-in` model: deploying a flow at `/hello` makes `GET /hello` callable without an admin session. Treat deployment as a security-sensitive operation and do not expose NodeRun directly to an untrusted network unless every deployed flow is intended to be reachable.
+
+A `submitIn` node configured with `auth: "admin"` still requires an authenticated NodeRun admin session inside the node handler and stamps the authenticated identity in `msg.submit.submittedBy`. Flows that need API keys, signatures, IP allowlists, or another custom policy should implement that validation in the flow.
+
+Flow endpoints cannot claim NodeRun's reserved `/api/*`, `/editor`, `/dashboard`, `/css`, `/js`, or `/favicon.ico` paths. NodeRun currently applies no login-rate limiting or CSRF protection to public flow endpoints because they are flow-defined application traffic. For internet-facing deployments, terminate TLS in a reverse proxy and use the proxy or the flow itself for request size limits, throttling, and additional authentication.
+
 ## CLI
 
 ```text
