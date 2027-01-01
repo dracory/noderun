@@ -7,9 +7,9 @@ require (
 	github.com/dracory/env v1.4.0
 	github.com/dracory/envenc v1.5.0
 	github.com/dracory/neat v0.71.0
-	github.com/dracory/nodeadmin v0.36.0
-	github.com/dracory/nodebase v0.34.1
-	github.com/dracory/noderunner v0.34.2-0.20270101165957-a2ad4ad72bfa
+	github.com/dracory/nodeadmin v0.37.0
+	github.com/dracory/nodebase v0.37.0
+	github.com/dracory/noderunner v0.37.0
 	github.com/dracory/nodestore v0.37.0
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
@@ -36,7 +36,7 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/coder/websocket v1.8.17 // indirect
 	github.com/dlclark/regexp2/v2 v2.19.0 // indirect
-	github.com/dop251/goja v0.0.0-20261231123138-920737dd7ef2 // indirect
+	github.com/dop251/goja v0.0.0-20270101154749-7afbd42b7bb6 // indirect
 	github.com/dracory/api v1.8.0 // indirect
 	github.com/dracory/cdn v1.13.0 // indirect
 	github.com/dracory/crypto v0.3.0 // indirect
@@ -70,7 +70,7 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-runewidth v0.0.34 // indirect
 	github.com/mmcdole/gofeed v1.7.0 // indirect
-	github.com/mmcdole/goxpp/v2 v2.0.0 // indirect
+	github.com/mmcdole/goxpp/v2 v2.1.0 // indirect
 	github.com/ncruces/go-strftime v1.3.0 // indirect
 	github.com/pkg/sftp v1.13.13 // indirect
 	github.com/redis/go-redis/v9 v9.24.1 // indirect
