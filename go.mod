@@ -3,12 +3,12 @@ module github.com/dracory/noderun
 go 1.27.0
 
 require (
-	github.com/dracory/entitystore v1.29.0
+	github.com/dracory/entitystore v1.29.1
 	github.com/dracory/env v1.4.0
 	github.com/dracory/neat v0.70.0
 	github.com/dracory/nodeadmin v0.32.0
 	github.com/dracory/noderunner v0.32.0
-	github.com/dracory/nodestore v0.32.1
+	github.com/dracory/nodestore v0.33.0
 	github.com/dracory/rtr v1.11.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.12.3

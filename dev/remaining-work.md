@@ -11,9 +11,10 @@ The NodeRun-owned password initialization, multi-instance reconciliation,
 offline recovery, scoped IPv6 URL, and hard-link-free publication findings have
 been addressed. The MySQL TLS upstream finding is fixed in `neat` v0.69.0, and
 terminal multi-segment wildcard HTTP trigger paths are rejected clearly at deploy
-time by `nodeadmin`'s endpoint router, and PostgreSQL schema metadata follows wrapped
-connections' custom `search_path` in `neat` v0.70.0. Those completed entries are no
-longer tracked here.
+time by `nodeadmin`'s endpoint router, PostgreSQL schema metadata follows wrapped
+connections' custom `search_path` in `neat` v0.70.0, and MySQL workflow templates use
+wide attribute storage with atomic workflow imports through `entitystore` v1.29.1 and
+`nodestore` v0.33.0. Those completed entries are no longer tracked here.
 
 ## 1. Decide policy before changing code
 
@@ -99,7 +100,6 @@ changes in the owning repositories, followed by dependency updates here.
 | `nodeadmin` / `noderunner` | Honor deployment cancellation or roll back activation when a webhook deploy request times out. | [Timed-out webhook deploys still start](https://github.com/dracory/noderun/pull/2#discussion_r5110284846) |
 | `nodeadmin` / `noderunner` | Do not acknowledge inactive or failed restored webhooks as successfully delivered. | [Inactive webhooks falsely acknowledge delivery](https://github.com/dracory/noderun/pull/2#discussion_r5110338809) |
 | `nodeadmin` / `noderunner` | Reconcile persisted deployed workflows with lease ownership after runner replacement. | [Workflows stay offline after runner replacement](https://github.com/dracory/noderun/pull/2#discussion_r5110560842) |
-| `entitystore` / `nodestore` | Store large workflow templates within MySQL limits or reject oversized imports atomically with a clear error. | [MySQL rejects large workflow templates](https://github.com/dracory/noderun/pull/2#discussion_r5110460778) |
 | `nodebase` / `nodeadmin` | If policy 1.3 chooses redaction, implement cookie/header redaction where HTTP requests are converted to workflow messages. | [Workflow messages expose admin sessions](https://github.com/dracory/noderun/pull/4#discussion_r5110215675) |
 
 ## 3. Operational behavior already documented
