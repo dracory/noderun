@@ -5,6 +5,18 @@
 [build.environment]
   NODE_VERSION = "18"
 
+# Bootlegance's theme switcher expects themes/{name}/theme.css. Proxy those
+# requests to the Bootstrap 6 theme directory while keeping this site static.
+[[redirects]]
+  from = "/bootlegance/themes/:theme/theme.css"
+  to = "https://cdn.jsdelivr.net/gh/lesichkovm/bootlegance@v0.15.0/themes/v6/:theme/theme.css"
+  status = 200
+
+[[redirects]]
+  from = "/bootlegance/themes.json"
+  to = "https://cdn.jsdelivr.net/gh/lesichkovm/bootlegance@v0.15.0/themes.json"
+  status = 200
+
 [[redirects]]
   from = "/api/*"
   to = "/.netlify/functions/api"
