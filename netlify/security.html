@@ -42,16 +42,42 @@
         <a class="nav-link" href="architecture.html">Architecture</a>
       </div>
 
-      <div class="theme-controls d-flex flex-wrap align-items-center gap-2 ms-auto" aria-label="Theme settings">
-        <span data-bootlegance-picker data-picker-class="form-control form-control-sm w-auto"></span>
-        <div class="btn-group" role="group" aria-label="Color mode">
-          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="light">Light</button>
-          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="dark">Dark</button>
-          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="auto">Auto</button>
-        </div>
-        <div class="btn-group" role="group" aria-label="Font size">
-          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-font-size="down" aria-label="Decrease font size">A−</button>
-          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-font-size="up" aria-label="Increase font size">A+</button>
+      <div class="ms-auto">
+        <button class="theme-toggle-btn" type="button" data-bs-toggle="menu" data-bs-placement="bottom-end" data-bs-auto-close="outside" aria-label="Theme settings" title="Theme Settings">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M12.433 10.07C14.133 10.585 16 11.15 16 8a8 8 0 1 0-8 8c1.99 0 2.823-.97 2.823-1.882 0-.543-.156-.99-.42-1.412-.282-.452-.403-.66-.403-1.045 0-.845.582-1.237 1.08-1.468l.953-.123zM8 1a7 7 0 0 1 4.95 11.95c-.385-.356-.992-.51-1.545-.586-.714-.098-1.405-.443-1.405-1.494 0-.374.144-.72.364-1.087.27-.45.436-.924.436-1.533 0-1.516-1.077-2.25-2.03-2.25C6.702 6 5.8 7.02 5.8 8.4c0 .385.08.704.164.952.12.35.15.548.15.648 0 .825-.515 1.5-1.314 1.5-.4 0-.75-.15-.99-.45A6.974 6.974 0 0 1 1 8a7 7 0 0 1 7-7z"/>
+              <circle cx="4" cy="5.5" r="1.5"/>
+              <circle cx="7" cy="3.5" r="1.5"/>
+              <circle cx="10" cy="5.5" r="1.5"/>
+            </svg>
+        </button>
+        <div class="menu theme-settings-menu">
+          <div class="theme-settings-title">
+            <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M12.433 10.07C14.133 10.585 16 11.15 16 8a8 8 0 1 0-8 8c1.99 0 2.823-.97 2.823-1.882 0-.543-.156-.99-.42-1.412-.282-.452-.403-.66-.403-1.045 0-.845.582-1.237 1.08-1.468l.953-.123zM8 1a7 7 0 0 1 4.95 11.95c-.385-.356-.992-.51-1.545-.586-.714-.098-1.405-.443-1.405-1.494 0-.374.144-.72.364-1.087.27-.45.436-.924.436-1.533 0-1.516-1.077-2.25-2.03-2.25C6.702 6 5.8 7.02 5.8 8.4c0 .385.08.704.164.952.12.35.15.548.15.648 0 .825-.515 1.5-1.314 1.5-.4 0-.75-.15-.99-.45A6.974 6.974 0 0 1 1 8a7 7 0 0 1 7-7z"/>
+              <circle cx="4" cy="5.5" r="1.5"/>
+              <circle cx="7" cy="3.5" r="1.5"/>
+              <circle cx="10" cy="5.5" r="1.5"/>
+            </svg>
+            <span>Theme Settings</span>
+          </div>
+          <hr class="menu-divider mb-3">
+          <div class="theme-section-label">Mode</div>
+          <div class="mode-toggle-group" role="group" aria-label="Color mode">
+            <button type="button" class="mode-btn" data-bootlegance-mode="light">☀️ Light</button>
+            <button type="button" class="mode-btn" data-bootlegance-mode="dark">🌙 Dark</button>
+          </div>
+          <div class="theme-section-label">Font size</div>
+          <div class="font-size-control-group">
+            <div class="font-size-btn-group" role="group" aria-label="Font size">
+              <button type="button" class="font-size-btn" data-bootlegance-font-size="down" title="Decrease font size" aria-label="Decrease font size">A−</button>
+              <button type="button" class="font-size-btn" data-bootlegance-font-size="up" title="Increase font size" aria-label="Increase font size">A+</button>
+            </div>
+            <span class="font-size-badge" data-bootlegance-font-size-value>100%</span>
+            <button type="button" class="font-size-btn" data-bootlegance-font-size="reset" title="Reset font size">Reset</button>
+          </div>
+          <div class="theme-section-label">Bootlegance theme</div>
+          <span data-bootlegance-picker data-picker-class="form-select form-select-sm"></span>
         </div>
       </div>
     </div>
@@ -129,5 +155,6 @@
       </div>
     </div>
   </footer>
+  <script type="module" src="https://cdn.jsdelivr.net/npm/bootstrap@6.0.0-alpha.1/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

@@ -148,3 +148,121 @@
   color: var(--bs-primary-fg-emphasis);
   font-weight: 600;
 }
+
+/* Theme settings dropdown (matches Bootlegance demo.html, adapted for Bootstrap 6) */
+.theme-toggle-btn {
+  width: 2.75rem;
+  height: 2.25rem;
+  border-radius: var(--bs-radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--bs-fg-body);
+  background: color-mix(in oklch, var(--bs-bg-body) 92%, var(--bs-bg-fg));
+  border: var(--bs-border-width) solid var(--bs-border-color);
+}
+.theme-toggle-btn:hover,
+.theme-toggle-btn:focus-visible {
+  color: var(--bs-primary-fg-emphasis);
+  border-color: var(--bs-primary-border);
+}
+.theme-settings-menu {
+  flex-direction: column;
+  width: 20rem;
+  padding: 1.25rem;
+  border-radius: 1.25rem;
+  background: var(--bs-bg-body);
+  color: var(--bs-fg-body);
+  border: var(--bs-border-width) solid var(--bs-border-color);
+  box-shadow: 0 1rem 2.5rem color-mix(in oklch, var(--bs-bg-fg) 24%, transparent);
+  z-index: 2000;
+}
+.theme-settings-title {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin-bottom: .85rem;
+}
+.theme-section-label {
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  opacity: .7;
+  margin-bottom: .5rem;
+}
+.mode-toggle-group {
+  display: flex;
+  width: 100%;
+  border-radius: var(--bs-radius-pill);
+  padding: 3px;
+  border: var(--bs-border-width) solid var(--bs-border-color);
+  background: color-mix(in oklch, var(--bs-bg-body) 94%, var(--bs-bg-fg));
+  margin-bottom: 1.25rem;
+}
+.mode-btn {
+  flex: 1;
+  border: 0;
+  border-radius: var(--bs-radius-pill);
+  background: transparent;
+  color: inherit;
+  font-size: .9rem;
+  font-weight: 600;
+  padding: .4rem .75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+}
+.mode-btn.active {
+  background: color-mix(in oklch, var(--bs-bg-body) 72%, var(--bs-bg-fg));
+}
+.font-size-control-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: 1.25rem;
+  border-radius: var(--bs-radius-pill);
+  border: var(--bs-border-width) solid var(--bs-border-color);
+  background: color-mix(in oklch, var(--bs-bg-body) 94%, var(--bs-bg-fg));
+  padding: 4px;
+}
+.font-size-btn-group {
+  display: inline-flex;
+  gap: 3px;
+}
+.font-size-btn {
+  border: 0;
+  border-radius: var(--bs-radius-pill);
+  padding: .25rem .65rem;
+  font-size: .85rem;
+  font-weight: 600;
+  line-height: 1.2;
+  background: transparent;
+  color: inherit;
+}
+.font-size-btn:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--bs-bg-body) 78%, var(--bs-bg-fg));
+}
+.font-size-badge {
+  font-size: .85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-width: 52px;
+  text-align: center;
+}
+.theme-settings-menu [data-bootlegance-picker] {
+  display: block;
+}
+.theme-settings-menu [data-bootlegance-picker] select {
+  width: 100%;
+  font-size: .9rem;
+  padding: .5rem .75rem;
+  border-radius: var(--bs-radius-7, .75rem);
+  color: var(--bs-fg-body);
+  background-color: color-mix(in oklch, var(--bs-bg-body) 94%, var(--bs-bg-fg));
+  border: var(--bs-border-width) solid var(--bs-border-color);
+}
