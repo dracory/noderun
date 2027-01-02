@@ -201,6 +201,9 @@ func parseInterspersedFlags(fs *flag.FlagSet, args []string) error {
 			flagArgs = append(flagArgs, arg)
 			name := strings.TrimLeft(strings.SplitN(arg, "=", 2)[0], "-")
 			boolish := name == "h" || name == "help"
+			if defined := fs.Lookup(name); defined != nil {
+				_, boolish = defined.Value.(interface{ IsBoolFlag() bool })
+			}
 			if !strings.Contains(arg, "=") && !boolish && i+1 < len(args) {
 				flagArgs = append(flagArgs, args[i+1])
 				i++
