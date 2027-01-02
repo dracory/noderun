@@ -12,167 +12,20 @@
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@6.0.0-alpha.1/dist/css/bootstrap.min.css">
   <link id="bootlegance-theme" rel="stylesheet" href="https://cdn.jsdelivr.net/gh/lesichkovm/bootlegance@v0.15.0/themes/v6/vanguard/theme.css">
+  <link rel="stylesheet" href="styles.css">
 
   <!-- Bootlegance manages the theme picker, color mode, font size, persistence, and theme stylesheet. Netlify proxies /bootlegance/* to the Bootstrap 6 theme CDN paths. -->
   <script src="https://cdn.jsdelivr.net/gh/lesichkovm/bootlegance@v0.15.0/bootlegance.min.js"
           data-base-url="/bootlegance"
           data-default-theme="vanguard"
           data-themes="vanguard,flatly,yeti,catppuccin,solarized,tokyo-night,orchis-slate,zephyr"></script>
-
-  <style>
-    .skip-link {
-      position: absolute;
-      inset-inline-start: 1rem;
-      top: -4rem;
-      z-index: 2000;
-      transition: top .15s ease-in-out;
-    }
-    .skip-link:focus {
-      top: 1rem;
-    }
-    .brand-mark {
-      width: 2.25rem;
-      height: 2.25rem;
-      color: var(--bs-primary-base);
-    }
-    .hero {
-      position: relative;
-      overflow: hidden;
-      background-color: var(--bs-bg-body);
-      background-image:
-        radial-gradient(circle at top right, color-mix(in oklch, var(--bs-primary-bg) 14%, transparent), transparent 34rem),
-        linear-gradient(180deg, color-mix(in oklch, var(--bs-bg-body) 97%, var(--bs-bg-fg)), var(--bs-bg-body));
-      border-block-end: var(--bs-border-width) solid var(--bs-border-color);
-    }
-    .hero::after {
-      content: "";
-      position: absolute;
-      inset: auto -8rem -14rem auto;
-      width: 28rem;
-      height: 28rem;
-      border: 1px solid color-mix(in oklch, var(--bs-primary-base) 28%, transparent);
-      border-radius: 50%;
-      pointer-events: none;
-    }
-    .hero-kicker {
-      letter-spacing: .12em;
-      text-transform: uppercase;
-    }
-    .hero-title {
-      max-width: 13ch;
-      letter-spacing: -.045em;
-    }
-    .hero-copy {
-      max-width: 44rem;
-    }
-    .terminal-card {
-      background: var(--bs-bg-fg);
-      color: var(--bs-fg-bg);
-      border: 0;
-      box-shadow: 0 1.5rem 4rem color-mix(in oklch, var(--bs-bg-fg) 24%, transparent);
-    }
-    .terminal-card code,
-    .terminal-card pre {
-      color: inherit;
-    }
-    .terminal-dots {
-      display: flex;
-      gap: .45rem;
-    }
-    .terminal-dots span {
-      width: .7rem;
-      height: .7rem;
-      border-radius: 50%;
-      background: color-mix(in oklch, currentColor 30%, transparent);
-    }
-    .feature-icon {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 2.75rem;
-      height: 2.75rem;
-      border-radius: var(--bs-radius-4);
-      color: var(--bs-primary-contrast);
-      background: var(--bs-primary-bg);
-    }
-    .feature-card,
-    .step-card {
-      height: 100%;
-      border-color: var(--bs-border-color);
-      transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
-    }
-    .feature-card:hover,
-    .step-card:hover {
-      transform: translateY(-.2rem);
-      border-color: var(--bs-primary-border);
-      box-shadow: 0 .9rem 2.2rem color-mix(in oklch, var(--bs-bg-fg) 9%, transparent);
-    }
-    .command-listing {
-      font-family: var(--bs-font-mono);
-      font-size: var(--bs-font-size-sm);
-      white-space: pre-wrap;
-    }
-    .surface-section {
-      background-color: color-mix(in oklch, var(--bs-bg-body) 96%, var(--bs-bg-fg));
-    }
-    .surface-inset {
-      background-color: color-mix(in oklch, var(--bs-bg-body) 93%, var(--bs-bg-fg));
-    }
-    .section-heading {
-      max-width: 45rem;
-    }
-    .check-list li {
-      position: relative;
-      padding-inline-start: 1.8rem;
-      margin-block-end: .8rem;
-    }
-    .check-list li::before {
-      content: "";
-      position: absolute;
-      inset-inline-start: 0;
-      top: .35rem;
-      width: .85rem;
-      height: .85rem;
-      border-radius: 50%;
-      background: var(--bs-success-bg);
-      box-shadow: inset 0 0 0 .22rem var(--bs-success-base);
-    }
-    .library-link {
-      display: inline-flex;
-      align-items: center;
-      gap: .4rem;
-      padding: .55rem .8rem;
-      border: var(--bs-border-width) solid var(--bs-border-color);
-      border-radius: var(--bs-radius-pill);
-      color: var(--bs-fg-body);
-      text-decoration: none;
-      background: color-mix(in oklch, var(--bs-bg-body) 94%, var(--bs-bg-fg));
-    }
-    .library-link:hover {
-      color: var(--bs-primary-fg-emphasis);
-      border-color: var(--bs-primary-border);
-    }
-    .theme-controls {
-      border-inline-start: var(--bs-border-width) solid var(--bs-border-color);
-      padding-inline-start: 1rem;
-    }
-    @media (max-width: 991.98px) {
-      .theme-controls {
-        border-inline-start: 0;
-        padding-inline-start: 0;
-      }
-      .hero-title {
-        max-width: none;
-      }
-    }
-  </style>
 </head>
 <body>
   <a class="skip-link btn-solid theme-primary" href="#main">Skip to content</a>
 
   <nav class="navbar sticky-top bg-body border-bottom" aria-label="Primary navigation">
     <div class="container d-flex flex-wrap align-items-center gap-3 py-3">
-      <a class="navbar-brand d-flex align-items-center gap-2 fw-bold" href="#top" aria-label="NodeRun home">
+      <a class="navbar-brand d-flex align-items-center gap-2 fw-bold" href="index.html" aria-label="NodeRun home">
         <svg class="brand-mark" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           <rect x="5" y="5" width="38" height="38" rx="10" fill="currentColor" opacity=".14"/>
           <path d="M15 15h7l11 18V15" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -182,10 +35,11 @@
       </a>
 
       <div class="d-flex align-items-center gap-3 ms-lg-4">
-        <a class="nav-link" href="#features">Features</a>
-        <a class="nav-link" href="#quickstart">Quickstart</a>
-        <a class="nav-link" href="#security">Security</a>
-        <a class="nav-link" href="#architecture">Architecture</a>
+        <a class="nav-link" href="features.html">Features</a>
+        <a class="nav-link" href="quickstart.html">Quickstart</a>
+        <a class="nav-link" href="workflows.html">Workflows</a>
+        <a class="nav-link" href="security.html">Security</a>
+        <a class="nav-link" href="architecture.html">Architecture</a>
       </div>
 
       <div class="theme-controls d-flex flex-wrap align-items-center gap-2 ms-auto" aria-label="Theme settings">
@@ -248,14 +102,13 @@ http://127.0.0.1:8080</code></pre>
       </div>
     </section>
 
-    <section class="py-12" id="features">
+    <section class="py-12" id="explore">
       <div class="container py-7">
         <div class="section-heading mb-9">
-          <p class="hero-kicker fg-primary fw-semibold mb-3">Features</p>
-          <h2 class="fs-3xl fw-bold mb-4">Built for operators who want control.</h2>
+          <p class="hero-kicker fg-primary fw-semibold mb-3">Explore</p>
+          <h2 class="fs-3xl fw-bold mb-4">Everything on its own page.</h2>
           <p class="fs-lg fg-secondary mb-0">
-            NodeRun combines a visual workflow editor with explicit configuration,
-            auditable exports, and conservative runtime defaults.
+            Jump straight to the details: capabilities, setup, workflow operations, security controls, and architecture.
           </p>
         </div>
 
@@ -263,245 +116,61 @@ http://127.0.0.1:8080</code></pre>
           <div class="col-12 md:col-6 lg:col-4">
             <article class="card feature-card">
               <div class="card-body p-6">
-                <span class="feature-icon mb-5" aria-hidden="true">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M4 7h6v6H4zM14 11h6v6h-6zM10 10h4M17 11V7h-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </span>
-                <h3 class="fs-xl fw-semibold mb-3">Visual flow editor</h3>
-                <p class="fg-secondary mb-0">Design Node-RED-style workflows in the browser, deploy them in place, and reuse builtin and contrib node packs.</p>
+                <h3 class="fs-xl fw-semibold mb-3">Features</h3>
+                <p class="fg-secondary mb-4">Visual editor, secure defaults, self-contained runtime, offline import/export, and an operations CLI.</p>
+                <a class="btn-outline theme-primary btn-sm" href="features.html">Explore features</a>
               </div>
             </article>
           </div>
-
           <div class="col-12 md:col-6 lg:col-4">
             <article class="card feature-card">
               <div class="card-body p-6">
-                <span class="feature-icon mb-5" aria-hidden="true">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 3l7 4v5c0 4.4-2.8 7.4-7 9-4.2-1.6-7-4.6-7-9V7l7-4z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </span>
-                <h3 class="fs-xl fw-semibold mb-3">Secure by default</h3>
-                <p class="fg-secondary mb-0">Credential encryption, CSRF-protected login, session cookies, login rate limiting, and fail-closed filesystem and exec controls.</p>
+                <h3 class="fs-xl fw-semibold mb-3">Quickstart</h3>
+                <p class="fg-secondary mb-4">Download a prebuilt binary, build from Go source, or launch the Docker image and open the editor.</p>
+                <a class="btn-outline theme-primary btn-sm" href="quickstart.html">Get started</a>
               </div>
             </article>
           </div>
-
           <div class="col-12 md:col-6 lg:col-4">
             <article class="card feature-card">
               <div class="card-body p-6">
-                <span class="feature-icon mb-5" aria-hidden="true">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M5 5h14v4H5zM5 11h14v4H5zM5 17h14v2H5z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
-                </span>
-                <h3 class="fs-xl fw-semibold mb-3">Self-contained runtime</h3>
-                <p class="fg-secondary mb-0">Ships as a static Go binary for Linux, macOS, and Windows, with SQLite persistence in the user data directory by default.</p>
+                <h3 class="fs-xl fw-semibold mb-3">Workflow operations</h3>
+                <p class="fg-secondary mb-4">Design visually, export deterministic Go declarations, and review drift with <code>flow diff</code>.</p>
+                <a class="btn-outline theme-primary btn-sm" href="workflows.html">See workflow operations</a>
               </div>
             </article>
           </div>
-
           <div class="col-12 md:col-6 lg:col-4">
             <article class="card feature-card">
               <div class="card-body p-6">
-                <span class="feature-icon mb-5" aria-hidden="true">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M8 7H5v12h14v-3M8 3h11v12H8z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 8l3 3-3 3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </span>
-                <h3 class="fs-xl fw-semibold mb-3">Import and export</h3>
-                <p class="fg-secondary mb-0">Move Node-RED flow JSON in and out offline, strip credential fields on export, and create verified SQLite backups.</p>
+                <h3 class="fs-xl fw-semibold mb-3">Security</h3>
+                <p class="fg-secondary mb-4">Encrypted credentials, hardened sessions, fail-closed local access, and metadata redaction.</p>
+                <a class="btn-outline theme-primary btn-sm" href="security.html">Review security posture</a>
               </div>
             </article>
           </div>
-
           <div class="col-12 md:col-6 lg:col-4">
             <article class="card feature-card">
               <div class="card-body p-6">
-                <span class="feature-icon mb-5" aria-hidden="true">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M7 4h10l4 4v12H7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M10 12h6M10 16h6M10 8h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-                </span>
-                <h3 class="fs-xl fw-semibold mb-3">GitOps-friendly declarations</h3>
-                <p class="fg-secondary mb-0">Export workflows as deterministic Go packages and use <code>flow diff</code> for reviewable drift detection.</p>
+                <h3 class="fs-xl fw-semibold mb-3">Architecture</h3>
+                <p class="fg-secondary mb-4">A focused composition of Dracory libraries for the engine, admin UI, node types, and persistence.</p>
+                <a class="btn-outline theme-primary btn-sm" href="architecture.html">Inspect architecture</a>
               </div>
             </article>
           </div>
-
           <div class="col-12 md:col-6 lg:col-4">
             <article class="card feature-card">
               <div class="card-body p-6">
-                <span class="feature-icon mb-5" aria-hidden="true">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M4 17l6-6-6-6M12 19h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </span>
-                <h3 class="fs-xl fw-semibold mb-3">Operations CLI</h3>
-                <p class="fg-secondary mb-0">Rotate credential keys, migrate the database, back up data, import flows, and inspect declarations without starting the server.</p>
+                <h3 class="fs-xl fw-semibold mb-3">Documentation</h3>
+                <p class="fg-secondary mb-4">Read the project README, browse releases, or review the Node-RED migration guide on GitHub.</p>
+                <a class="btn-outline theme-primary btn-sm" href="https://github.com/dracory/noderun#readme">Read the documentation</a>
               </div>
             </article>
           </div>
         </div>
       </div>
     </section>
-
-    <section class="py-12 surface-section border-top border-bottom" id="quickstart">
-      <div class="container py-7">
-        <div class="row g-9 align-items-start">
-          <div class="col-12 lg:col-5">
-            <p class="hero-kicker fg-primary fw-semibold mb-3">Quickstart</p>
-            <h2 class="fs-3xl fw-bold mb-4">From download to first flow in minutes.</h2>
-            <p class="fg-secondary mb-5">
-              Use the prebuilt archive for your platform, build from source with Go 1.27 or newer,
-              or run the container image. NodeRun listens on loopback by default for local use.
-            </p>
-            <ul class="check-list list-unstyled fg-secondary mb-0">
-              <li>Generate the bcrypt admin password hash interactively.</li>
-              <li>Generate and protect the 32-byte credential encryption key.</li>
-              <li>Start NodeRun and open <a href="http://127.0.0.1:8080">http://127.0.0.1:8080</a>.</li>
-              <li>Use TLS or a trusted reverse proxy for remote administration.</li>
-            </ul>
-          </div>
-
-          <div class="col-12 lg:col-7">
-            <div class="row g-5">
-              <div class="col-12">
-                <article class="card step-card">
-                  <div class="card-body p-6">
-                    <div class="d-flex align-items-center justify-content-between gap-3 mb-4">
-                      <h3 class="fs-xl fw-semibold mb-0">Local binary</h3>
-                      <span class="badge theme-primary">Recommended</span>
-                    </div>
-                    <pre class="command-listing surface-inset rounded p-4 mb-0"><code>noderun hash-password
-noderun generate-key
-noderun</code></pre>
-                  </div>
-                </article>
-              </div>
-
-              <div class="col-12 md:col-6">
-                <article class="card step-card">
-                  <div class="card-body p-6">
-                    <h3 class="fs-xl fw-semibold mb-4">Build from source</h3>
-                    <pre class="command-listing surface-inset rounded p-4 mb-0"><code>git clone https://github.com/dracory/noderun
-cd noderun
-go build -o noderun ./cmd/noderun</code></pre>
-                  </div>
-                </article>
-              </div>
-
-              <div class="col-12 md:col-6">
-                <article class="card step-card">
-                  <div class="card-body p-6">
-                    <h3 class="fs-xl fw-semibold mb-4">Docker</h3>
-                    <pre class="command-listing surface-inset rounded p-4 mb-0"><code>docker build -t noderun .
-docker run --rm -p 127.0.0.1:8080:8080 \
-  -e NODERUN_ADMIN_PASSWORD_HASH \
-  -e NODERUN_CREDENTIALS_KEY \
-  -v noderun-data:/home/nonroot/noderun \
-  noderun</code></pre>
-                  </div>
-                </article>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="py-12" id="workflows">
-      <div class="container py-7">
-        <div class="row g-9 align-items-center">
-          <div class="col-12 lg:col-6">
-            <p class="hero-kicker fg-primary fw-semibold mb-3">Workflow operations</p>
-            <h2 class="fs-3xl fw-bold mb-4">Design visually. Audit declaratively.</h2>
-            <p class="fg-secondary mb-5">
-              NodeRun supports the fast feedback of a visual editor and the review discipline of source control.
-              Export a stored workflow as a compilable Go declaration, commit it, and compare it later with stable drift output.
-            </p>
-            <pre class="command-listing surface-inset rounded p-5 mb-0"><code>noderun flow export "Daily Report" \
-  --out flows/daily-report \
-  --package dailyreport
-
-noderun flow diff "Daily Report" \
-  --dir flows/daily-report</code></pre>
-          </div>
-          <div class="col-12 lg:col-6">
-            <div class="card feature-card">
-              <div class="card-body p-7">
-                <h3 class="fs-xl fw-semibold mb-5">Operational capabilities</h3>
-                <ul class="check-list list-unstyled fg-secondary mb-0">
-                  <li>Public flow HTTP endpoints with reserved administration paths.</li>
-                  <li>Optional admin authentication for form-submit nodes.</li>
-                  <li>Offline Node-RED import and credential-stripped export.</li>
-                  <li>Verified SQLite backups with <code>VACUUM INTO</code>.</li>
-                  <li>Credential key rotation through files, environment variables, stdin, or a hidden prompt.</li>
-                  <li>Compile-time node packs, including migration-oriented contrib compatibility types.</li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="py-12 surface-section border-top border-bottom" id="security">
-      <div class="container py-7">
-        <div class="row g-9">
-          <div class="col-12 lg:col-5">
-            <p class="hero-kicker fg-primary fw-semibold mb-3">Security posture</p>
-            <h2 class="fs-3xl fw-bold mb-4">Conservative controls for real deployments.</h2>
-            <p class="fg-secondary mb-0">
-              NodeRun treats flow deployment and administration as security-sensitive operations.
-              Sensitive capabilities are explicit opt-ins, and unsafe transport combinations are refused by default.
-            </p>
-          </div>
-          <div class="col-12 lg:col-7">
-            <div class="row g-5">
-              <div class="col-12 md:col-6">
-                <div class="card feature-card"><div class="card-body p-5">
-                  <h3 class="fs-lg fw-semibold">Credential protection</h3>
-                  <p class="fg-secondary mb-0">Node credentials are encrypted with provisioned key material; retired keys can be retained for controlled rotation.</p>
-                </div></div>
-              </div>
-              <div class="col-12 md:col-6">
-                <div class="card feature-card"><div class="card-body p-5">
-                  <h3 class="fs-lg fw-semibold">Browser session hardening</h3>
-                  <p class="fg-secondary mb-0">HttpOnly session cookies, CSRF tokens, strict transport expectations, and rate-limited login attempts.</p>
-                </div></div>
-              </div>
-              <div class="col-12 md:col-6">
-                <div class="card feature-card"><div class="card-body p-5">
-                  <h3 class="fs-lg fw-semibold">Fail-closed local access</h3>
-                  <p class="fg-secondary mb-0">Filesystem nodes require an explicit root, unrestricted filesystem access is a dangerous opt-in, and exec nodes are disabled unless enabled.</p>
-                </div></div>
-              </div>
-              <div class="col-12 md:col-6">
-                <div class="card feature-card"><div class="card-body p-5">
-                  <h3 class="fs-lg fw-semibold">Metadata redaction</h3>
-                  <p class="fg-secondary mb-0">The authenticated admin session cookie is redacted from workflow message metadata so public flows cannot capture it by accident.</p>
-                </div></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="py-12" id="architecture">
-      <div class="container py-7">
-        <div class="section-heading mb-8">
-          <p class="hero-kicker fg-primary fw-semibold mb-3">Architecture</p>
-          <h2 class="fs-3xl fw-bold mb-4">A focused composition of Dracory libraries.</h2>
-          <p class="fg-secondary mb-0">
-            The workflow engine, editor, node types, and persistence are provided by small composable Go libraries.
-          </p>
-        </div>
-
-        <div class="d-flex flex-wrap gap-3 mb-8" aria-label="Dracory libraries">
-          <a class="library-link" href="https://github.com/dracory/noderunner"><span class="fw-semibold">noderunner</span><span class="fg-secondary">engine</span></a>
-          <a class="library-link" href="https://github.com/dracory/nodeadmin"><span class="fw-semibold">nodeadmin</span><span class="fg-secondary">admin UI</span></a>
-          <a class="library-link" href="https://github.com/dracory/nodebase"><span class="fw-semibold">nodebase</span><span class="fg-secondary">node types</span></a>
-          <a class="library-link" href="https://github.com/dracory/nodestore"><span class="fw-semibold">nodestore</span><span class="fg-secondary">workflow persistence</span></a>
-          <a class="library-link" href="https://github.com/dracory/entitystore"><span class="fw-semibold">entitystore</span><span class="fg-secondary">entities</span></a>
-        </div>
-
-        <div class="alert theme-info mb-0" role="note">
-          <strong>Browser editor note:</strong> the editor loads Vue, Bootstrap, and the flow editor from public CDNs,
-          so the browser needs internet access even though NodeRun itself is self-contained.
-        </div>
-      </div>
-    </section>
+  </main>
 
     <section class="py-12 bg-primary" data-bs-theme="dark">
       <div class="container py-8 text-center">
@@ -515,7 +184,6 @@ noderun flow diff "Daily Report" \
         </div>
       </div>
     </section>
-  </main>
 
   <footer class="border-top py-7">
     <div class="container d-flex flex-wrap align-items-center justify-content-between gap-4">

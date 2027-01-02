@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Architecture — NodeRun</title>
+  <meta name="description" content="How NodeRun composes small Dracory Go libraries for the workflow engine, editor, node types, and persistence.">
+  <meta property="og:title" content="Architecture — NodeRun">
+  <meta property="og:description" content="NodeRun is built from composable Dracory libraries: noderunner, nodeadmin, nodebase, nodestore, and entitystore.">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#2854c5">
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@6.0.0-alpha.1/dist/css/bootstrap.min.css">
+  <link id="bootlegance-theme" rel="stylesheet" href="https://cdn.jsdelivr.net/gh/lesichkovm/bootlegance@v0.15.0/themes/v6/vanguard/theme.css">
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- Bootlegance manages the theme picker, color mode, font size, persistence, and theme stylesheet. Netlify proxies /bootlegance/* to the Bootstrap 6 theme CDN paths. -->
+  <script src="https://cdn.jsdelivr.net/gh/lesichkovm/bootlegance@v0.15.0/bootlegance.min.js"
+          data-base-url="/bootlegance"
+          data-default-theme="vanguard"
+          data-themes="vanguard,flatly,yeti,catppuccin,solarized,tokyo-night,orchis-slate,zephyr"></script>
+</head>
+<body>
+  <a class="skip-link btn-solid theme-primary" href="#main">Skip to content</a>
+
+  <nav class="navbar sticky-top bg-body border-bottom" aria-label="Primary navigation">
+    <div class="container d-flex flex-wrap align-items-center gap-3 py-3">
+      <a class="navbar-brand d-flex align-items-center gap-2 fw-bold" href="index.html" aria-label="NodeRun home">
+        <svg class="brand-mark" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect x="5" y="5" width="38" height="38" rx="10" fill="currentColor" opacity=".14"/>
+          <path d="M15 15h7l11 18V15" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M15 33V15" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+        </svg>
+        <span>NodeRun</span>
+      </a>
+
+      <div class="d-flex align-items-center gap-3 ms-lg-4">
+        <a class="nav-link" href="features.html">Features</a>
+        <a class="nav-link" href="quickstart.html">Quickstart</a>
+        <a class="nav-link" href="workflows.html">Workflows</a>
+        <a class="nav-link" href="security.html">Security</a>
+        <a class="nav-link active" href="architecture.html" aria-current="page">Architecture</a>
+      </div>
+
+      <div class="theme-controls d-flex flex-wrap align-items-center gap-2 ms-auto" aria-label="Theme settings">
+        <span data-bootlegance-picker data-picker-class="form-control form-control-sm w-auto"></span>
+        <div class="btn-group" role="group" aria-label="Color mode">
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="light">Light</button>
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="dark">Dark</button>
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="auto">Auto</button>
+        </div>
+        <div class="btn-group" role="group" aria-label="Font size">
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-font-size="down" aria-label="Decrease font size">A−</button>
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-font-size="up" aria-label="Increase font size">A+</button>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <main id="main">
+    <section class="py-12" id="architecture">
+      <div class="container py-7">
+        <div class="section-heading mb-8">
+          <p class="hero-kicker fg-primary fw-semibold mb-3">Architecture</p>
+          <h1 class="fs-3xl fw-bold mb-4">A focused composition of Dracory libraries.</h1>
+          <p class="fg-secondary mb-0">
+            The workflow engine, editor, node types, and persistence are provided by small composable Go libraries.
+          </p>
+        </div>
+
+        <div class="d-flex flex-wrap gap-3 mb-8" aria-label="Dracory libraries">
+          <a class="library-link" href="https://github.com/dracory/noderunner"><span class="fw-semibold">noderunner</span><span class="fg-secondary">engine</span></a>
+          <a class="library-link" href="https://github.com/dracory/nodeadmin"><span class="fw-semibold">nodeadmin</span><span class="fg-secondary">admin UI</span></a>
+          <a class="library-link" href="https://github.com/dracory/nodebase"><span class="fw-semibold">nodebase</span><span class="fg-secondary">node types</span></a>
+          <a class="library-link" href="https://github.com/dracory/nodestore"><span class="fw-semibold">nodestore</span><span class="fg-secondary">workflow persistence</span></a>
+          <a class="library-link" href="https://github.com/dracory/entitystore"><span class="fw-semibold">entitystore</span><span class="fg-secondary">entities</span></a>
+        </div>
+
+        <div class="alert theme-info mb-0" role="note">
+          <strong>Browser editor note:</strong> the editor loads Vue, Bootstrap, and the flow editor from public CDNs,
+          so the browser needs internet access even though NodeRun itself is self-contained.
+        </div>
+      </div>
+    </section>
+  </main>
+
+    <section class="py-12 bg-primary" data-bs-theme="dark">
+      <div class="container py-8 text-center">
+        <h2 class="fs-3xl fw-bold mb-4">Ready to automate your first flow?</h2>
+        <p class="fs-lg mx-auto mb-7" style="max-width: 42rem; color: color-mix(in oklch, currentColor 78%, transparent);">
+          Download the latest release, provision two secrets, and open the editor in your browser.
+        </p>
+        <div class="d-flex flex-wrap justify-content-center gap-3">
+          <a class="btn-solid theme-inverse btn-lg" href="https://github.com/dracory/noderun/releases">Get the latest release</a>
+          <a class="btn-outline theme-inverse btn-lg" href="https://github.com/dracory/noderun#readme">Read the documentation</a>
+        </div>
+      </div>
+    </section>
+
+  <footer class="border-top py-7">
+    <div class="container d-flex flex-wrap align-items-center justify-content-between gap-4">
+      <div>
+        <div class="fw-semibold">NodeRun</div>
+        <div class="small fg-secondary">Self-contained low-code workflow automation written in Go.</div>
+      </div>
+      <div class="d-flex flex-wrap gap-4 small">
+        <a href="https://github.com/dracory/noderun">GitHub</a>
+        <a href="https://github.com/dracory/noderun/releases">Releases</a>
+        <a href="https://github.com/dracory/noderun/issues">Issues</a>
+        <a href="https://github.com/dracory/noderun/blob/main/docs/migrating-from-nodered.md">Node-RED migration</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

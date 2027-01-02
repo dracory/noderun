@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security posture — NodeRun</title>
+  <meta name="description" content="NodeRun's conservative security controls: encrypted credentials, hardened browser sessions, fail-closed local access, and metadata redaction.">
+  <meta property="og:title" content="Security posture — NodeRun">
+  <meta property="og:description" content="Explicit opt-ins, encrypted credentials, CSRF protection, rate-limited login, and fail-closed filesystem and exec controls.">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#2854c5">
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@6.0.0-alpha.1/dist/css/bootstrap.min.css">
+  <link id="bootlegance-theme" rel="stylesheet" href="https://cdn.jsdelivr.net/gh/lesichkovm/bootlegance@v0.15.0/themes/v6/vanguard/theme.css">
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- Bootlegance manages the theme picker, color mode, font size, persistence, and theme stylesheet. Netlify proxies /bootlegance/* to the Bootstrap 6 theme CDN paths. -->
+  <script src="https://cdn.jsdelivr.net/gh/lesichkovm/bootlegance@v0.15.0/bootlegance.min.js"
+          data-base-url="/bootlegance"
+          data-default-theme="vanguard"
+          data-themes="vanguard,flatly,yeti,catppuccin,solarized,tokyo-night,orchis-slate,zephyr"></script>
+</head>
+<body>
+  <a class="skip-link btn-solid theme-primary" href="#main">Skip to content</a>
+
+  <nav class="navbar sticky-top bg-body border-bottom" aria-label="Primary navigation">
+    <div class="container d-flex flex-wrap align-items-center gap-3 py-3">
+      <a class="navbar-brand d-flex align-items-center gap-2 fw-bold" href="index.html" aria-label="NodeRun home">
+        <svg class="brand-mark" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect x="5" y="5" width="38" height="38" rx="10" fill="currentColor" opacity=".14"/>
+          <path d="M15 15h7l11 18V15" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M15 33V15" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+        </svg>
+        <span>NodeRun</span>
+      </a>
+
+      <div class="d-flex align-items-center gap-3 ms-lg-4">
+        <a class="nav-link" href="features.html">Features</a>
+        <a class="nav-link" href="quickstart.html">Quickstart</a>
+        <a class="nav-link" href="workflows.html">Workflows</a>
+        <a class="nav-link active" href="security.html" aria-current="page">Security</a>
+        <a class="nav-link" href="architecture.html">Architecture</a>
+      </div>
+
+      <div class="theme-controls d-flex flex-wrap align-items-center gap-2 ms-auto" aria-label="Theme settings">
+        <span data-bootlegance-picker data-picker-class="form-control form-control-sm w-auto"></span>
+        <div class="btn-group" role="group" aria-label="Color mode">
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="light">Light</button>
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="dark">Dark</button>
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="auto">Auto</button>
+        </div>
+        <div class="btn-group" role="group" aria-label="Font size">
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-font-size="down" aria-label="Decrease font size">A−</button>
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-font-size="up" aria-label="Increase font size">A+</button>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <main id="main">
+    <section class="py-12 surface-section border-top border-bottom" id="security">
+      <div class="container py-7">
+        <div class="row g-9">
+          <div class="col-12 lg:col-5">
+            <p class="hero-kicker fg-primary fw-semibold mb-3">Security posture</p>
+            <h1 class="fs-3xl fw-bold mb-4">Conservative controls for real deployments.</h1>
+            <p class="fg-secondary mb-0">
+              NodeRun treats flow deployment and administration as security-sensitive operations.
+              Sensitive capabilities are explicit opt-ins, and unsafe transport combinations are refused by default.
+            </p>
+          </div>
+          <div class="col-12 lg:col-7">
+            <div class="row g-5">
+              <div class="col-12 md:col-6">
+                <div class="card feature-card"><div class="card-body p-5">
+                  <h3 class="fs-lg fw-semibold">Credential protection</h3>
+                  <p class="fg-secondary mb-0">Node credentials are encrypted with provisioned key material; retired keys can be retained for controlled rotation.</p>
+                </div></div>
+              </div>
+              <div class="col-12 md:col-6">
+                <div class="card feature-card"><div class="card-body p-5">
+                  <h3 class="fs-lg fw-semibold">Browser session hardening</h3>
+                  <p class="fg-secondary mb-0">HttpOnly session cookies, CSRF tokens, strict transport expectations, and rate-limited login attempts.</p>
+                </div></div>
+              </div>
+              <div class="col-12 md:col-6">
+                <div class="card feature-card"><div class="card-body p-5">
+                  <h3 class="fs-lg fw-semibold">Fail-closed local access</h3>
+                  <p class="fg-secondary mb-0">Filesystem nodes require an explicit root, unrestricted filesystem access is a dangerous opt-in, and exec nodes are disabled unless enabled.</p>
+                </div></div>
+              </div>
+              <div class="col-12 md:col-6">
+                <div class="card feature-card"><div class="card-body p-5">
+                  <h3 class="fs-lg fw-semibold">Metadata redaction</h3>
+                  <p class="fg-secondary mb-0">The authenticated admin session cookie is redacted from workflow message metadata so public flows cannot capture it by accident.</p>
+                </div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+    <section class="py-12 bg-primary" data-bs-theme="dark">
+      <div class="container py-8 text-center">
+        <h2 class="fs-3xl fw-bold mb-4">Ready to automate your first flow?</h2>
+        <p class="fs-lg mx-auto mb-7" style="max-width: 42rem; color: color-mix(in oklch, currentColor 78%, transparent);">
+          Download the latest release, provision two secrets, and open the editor in your browser.
+        </p>
+        <div class="d-flex flex-wrap justify-content-center gap-3">
+          <a class="btn-solid theme-inverse btn-lg" href="https://github.com/dracory/noderun/releases">Get the latest release</a>
+          <a class="btn-outline theme-inverse btn-lg" href="https://github.com/dracory/noderun#readme">Read the documentation</a>
+        </div>
+      </div>
+    </section>
+
+  <footer class="border-top py-7">
+    <div class="container d-flex flex-wrap align-items-center justify-content-between gap-4">
+      <div>
+        <div class="fw-semibold">NodeRun</div>
+        <div class="small fg-secondary">Self-contained low-code workflow automation written in Go.</div>
+      </div>
+      <div class="d-flex flex-wrap gap-4 small">
+        <a href="https://github.com/dracory/noderun">GitHub</a>
+        <a href="https://github.com/dracory/noderun/releases">Releases</a>
+        <a href="https://github.com/dracory/noderun/issues">Issues</a>
+        <a href="https://github.com/dracory/noderun/blob/main/docs/migrating-from-nodered.md">Node-RED migration</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

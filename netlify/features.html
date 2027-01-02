@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Features — NodeRun</title>
+  <meta name="description" content="Explore NodeRun's visual flow editor, secure defaults, self-contained runtime, import/export, GitOps-friendly declarations, and operations CLI.">
+  <meta property="og:title" content="Features — NodeRun">
+  <meta property="og:description" content="Visual flow editor, secure defaults, self-contained Go runtime, offline import/export, Go declarations, and an operations CLI.">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#2854c5">
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@6.0.0-alpha.1/dist/css/bootstrap.min.css">
+  <link id="bootlegance-theme" rel="stylesheet" href="https://cdn.jsdelivr.net/gh/lesichkovm/bootlegance@v0.15.0/themes/v6/vanguard/theme.css">
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- Bootlegance manages the theme picker, color mode, font size, persistence, and theme stylesheet. Netlify proxies /bootlegance/* to the Bootstrap 6 theme CDN paths. -->
+  <script src="https://cdn.jsdelivr.net/gh/lesichkovm/bootlegance@v0.15.0/bootlegance.min.js"
+          data-base-url="/bootlegance"
+          data-default-theme="vanguard"
+          data-themes="vanguard,flatly,yeti,catppuccin,solarized,tokyo-night,orchis-slate,zephyr"></script>
+</head>
+<body>
+  <a class="skip-link btn-solid theme-primary" href="#main">Skip to content</a>
+
+  <nav class="navbar sticky-top bg-body border-bottom" aria-label="Primary navigation">
+    <div class="container d-flex flex-wrap align-items-center gap-3 py-3">
+      <a class="navbar-brand d-flex align-items-center gap-2 fw-bold" href="index.html" aria-label="NodeRun home">
+        <svg class="brand-mark" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect x="5" y="5" width="38" height="38" rx="10" fill="currentColor" opacity=".14"/>
+          <path d="M15 15h7l11 18V15" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M15 33V15" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+        </svg>
+        <span>NodeRun</span>
+      </a>
+
+      <div class="d-flex align-items-center gap-3 ms-lg-4">
+        <a class="nav-link active" href="features.html" aria-current="page">Features</a>
+        <a class="nav-link" href="quickstart.html">Quickstart</a>
+        <a class="nav-link" href="workflows.html">Workflows</a>
+        <a class="nav-link" href="security.html">Security</a>
+        <a class="nav-link" href="architecture.html">Architecture</a>
+      </div>
+
+      <div class="theme-controls d-flex flex-wrap align-items-center gap-2 ms-auto" aria-label="Theme settings">
+        <span data-bootlegance-picker data-picker-class="form-control form-control-sm w-auto"></span>
+        <div class="btn-group" role="group" aria-label="Color mode">
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="light">Light</button>
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="dark">Dark</button>
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-mode="auto">Auto</button>
+        </div>
+        <div class="btn-group" role="group" aria-label="Font size">
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-font-size="down" aria-label="Decrease font size">A−</button>
+          <button type="button" class="btn-outline theme-secondary btn-sm" data-bootlegance-font-size="up" aria-label="Increase font size">A+</button>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <main id="main">
+    <section class="py-12" id="features">
+      <div class="container py-7">
+        <div class="section-heading mb-9">
+          <p class="hero-kicker fg-primary fw-semibold mb-3">Features</p>
+          <h1 class="fs-3xl fw-bold mb-4">Built for operators who want control.</h1>
+          <p class="fs-lg fg-secondary mb-0">
+            NodeRun combines a visual workflow editor with explicit configuration,
+            auditable exports, and conservative runtime defaults.
+          </p>
+        </div>
+
+        <div class="row g-6">
+          <div class="col-12 md:col-6 lg:col-4">
+            <article class="card feature-card">
+              <div class="card-body p-6">
+                <span class="feature-icon mb-5" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M4 7h6v6H4zM14 11h6v6h-6zM10 10h4M17 11V7h-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+                <h3 class="fs-xl fw-semibold mb-3">Visual flow editor</h3>
+                <p class="fg-secondary mb-0">Design Node-RED-style workflows in the browser, deploy them in place, and reuse builtin and contrib node packs.</p>
+              </div>
+            </article>
+          </div>
+
+          <div class="col-12 md:col-6 lg:col-4">
+            <article class="card feature-card">
+              <div class="card-body p-6">
+                <span class="feature-icon mb-5" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 3l7 4v5c0 4.4-2.8 7.4-7 9-4.2-1.6-7-4.6-7-9V7l7-4z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+                <h3 class="fs-xl fw-semibold mb-3">Secure by default</h3>
+                <p class="fg-secondary mb-0">Credential encryption, CSRF-protected login, session cookies, login rate limiting, and fail-closed filesystem and exec controls.</p>
+              </div>
+            </article>
+          </div>
+
+          <div class="col-12 md:col-6 lg:col-4">
+            <article class="card feature-card">
+              <div class="card-body p-6">
+                <span class="feature-icon mb-5" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M5 5h14v4H5zM5 11h14v4H5zM5 17h14v2H5z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+                </span>
+                <h3 class="fs-xl fw-semibold mb-3">Self-contained runtime</h3>
+                <p class="fg-secondary mb-0">Ships as a static Go binary for Linux, macOS, and Windows, with SQLite persistence in the user data directory by default.</p>
+              </div>
+            </article>
+          </div>
+
+          <div class="col-12 md:col-6 lg:col-4">
+            <article class="card feature-card">
+              <div class="card-body p-6">
+                <span class="feature-icon mb-5" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M8 7H5v12h14v-3M8 3h11v12H8z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 8l3 3-3 3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+                <h3 class="fs-xl fw-semibold mb-3">Import and export</h3>
+                <p class="fg-secondary mb-0">Move Node-RED flow JSON in and out offline, strip credential fields on export, and create verified SQLite backups.</p>
+              </div>
+            </article>
+          </div>
+
+          <div class="col-12 md:col-6 lg:col-4">
+            <article class="card feature-card">
+              <div class="card-body p-6">
+                <span class="feature-icon mb-5" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M7 4h10l4 4v12H7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M10 12h6M10 16h6M10 8h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                </span>
+                <h3 class="fs-xl fw-semibold mb-3">GitOps-friendly declarations</h3>
+                <p class="fg-secondary mb-0">Export workflows as deterministic Go packages and use <code>flow diff</code> for reviewable drift detection.</p>
+              </div>
+            </article>
+          </div>
+
+          <div class="col-12 md:col-6 lg:col-4">
+            <article class="card feature-card">
+              <div class="card-body p-6">
+                <span class="feature-icon mb-5" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M4 17l6-6-6-6M12 19h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+                <h3 class="fs-xl fw-semibold mb-3">Operations CLI</h3>
+                <p class="fg-secondary mb-0">Rotate credential keys, migrate the database, back up data, import flows, and inspect declarations without starting the server.</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+    <section class="py-12 bg-primary" data-bs-theme="dark">
+      <div class="container py-8 text-center">
+        <h2 class="fs-3xl fw-bold mb-4">Ready to automate your first flow?</h2>
+        <p class="fs-lg mx-auto mb-7" style="max-width: 42rem; color: color-mix(in oklch, currentColor 78%, transparent);">
+          Download the latest release, provision two secrets, and open the editor in your browser.
+        </p>
+        <div class="d-flex flex-wrap justify-content-center gap-3">
+          <a class="btn-solid theme-inverse btn-lg" href="https://github.com/dracory/noderun/releases">Get the latest release</a>
+          <a class="btn-outline theme-inverse btn-lg" href="https://github.com/dracory/noderun#readme">Read the documentation</a>
+        </div>
+      </div>
+    </section>
+
+  <footer class="border-top py-7">
+    <div class="container d-flex flex-wrap align-items-center justify-content-between gap-4">
+      <div>
+        <div class="fw-semibold">NodeRun</div>
+        <div class="small fg-secondary">Self-contained low-code workflow automation written in Go.</div>
+      </div>
+      <div class="d-flex flex-wrap gap-4 small">
+        <a href="https://github.com/dracory/noderun">GitHub</a>
+        <a href="https://github.com/dracory/noderun/releases">Releases</a>
+        <a href="https://github.com/dracory/noderun/issues">Issues</a>
+        <a href="https://github.com/dracory/noderun/blob/main/docs/migrating-from-nodered.md">Node-RED migration</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
