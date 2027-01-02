@@ -40,6 +40,10 @@ func createDeclarativeFlowTestWorkflow(t *testing.T, dataDir string) {
 	workflow.SetView(map[string]any{
 		"childFlows": []any{map[string]any{"id": "main", "label": "main"}},
 		"env":        map[string]any{"region": "test"},
+		"groups": []any{map[string]any{
+			"id": "group-1", "name": "Outputs", "x": 100.0, "y": 10.0,
+			"nodeIds": []any{"node-2"},
+		}},
 	})
 	first := nodestore.NewNode("node-1", "inject").
 		SetPosition(10, 20).
@@ -228,5 +232,18 @@ func TestDefaultFlowPackageName(t *testing.T) {
 		if got := defaultFlowPackageName(input); got != want {
 			t.Fatalf("defaultFlowPackageName(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestDiffFlowSnapshotsDetectsDuplicateDeclarationIDs(t *testing.T) {
+	stored := flowSnapshot{Nodes: []flowNodeSnapshot{{ID: "n1"}}, Edges: []flowEdgeSnapshot{{ID: "e1"}}}
+	declared := flowSnapshot{
+		Nodes: []flowNodeSnapshot{{ID: "n1"}, {ID: "n1"}},
+		Edges: []flowEdgeSnapshot{{ID: "e1"}, {ID: "e1"}},
+	}
+	differences := diffFlowSnapshots(stored, declared)
+	joined := strings.Join(differences, "\n")
+	if !strings.Contains(joined, "node n1: duplicate id in declaration") || !strings.Contains(joined, "edge e1: duplicate id in declaration") {
+		t.Fatalf("duplicate ids not reported: %v", differences)
 	}
 }
