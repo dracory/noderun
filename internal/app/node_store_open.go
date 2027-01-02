@@ -3,10 +3,8 @@ package app
 import (
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/dracory/noderun/internal/config"
-	"github.com/dracory/noderun/internal/secrets"
 
 	"github.com/dracory/entitystore"
 	"github.com/dracory/nodestore"
@@ -20,13 +18,16 @@ func OpenNodeStore(cfg config.ConfigInterface) (nodestore.StoreInterface, func()
 	if cfg == nil {
 		return nil, nil, errors.New("cfg is nil")
 	}
-	if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
-		return nil, nil, fmt.Errorf("create data directory: %w", err)
-	}
-
 	credentialKeyring, err := parseCredentialKeyring(cfg)
 	if err != nil {
 		return nil, nil, err
+	}
+	credentialKey, err := ResolveCredentialKey(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	if credentialKey.ConfigurationRequired {
+		return nil, nil, fmt.Errorf("%s is required for offline workflow access; run `noderun generate-key`, configure it, and retry", config.KEY_CREDENTIALS_KEY)
 	}
 	neatDB, err := databaseOpen(cfg)
 	if err != nil {
@@ -39,12 +40,7 @@ func OpenNodeStore(cfg config.ConfigInterface) (nodestore.StoreInterface, func()
 		_ = closeDB()
 		return nil, nil, fmt.Errorf("database handle: %w", err)
 	}
-	key, err := secrets.CredentialKey(cfg.GetDataDir(), cfg.GetCredentialsKey())
-	if err != nil {
-		_ = closeDB()
-		return nil, nil, err
-	}
-	cipher, err := newCredentialCipher(key, credentialKeyring)
+	cipher, err := newCredentialCipher(credentialKey.Key, credentialKeyring)
 	if err != nil {
 		_ = closeDB()
 		return nil, nil, fmt.Errorf("credential cipher: %w", err)
