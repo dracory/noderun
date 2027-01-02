@@ -1,6 +1,7 @@
 # Task 06 — Declarative Go workflows: CLI surface (GitOps flow management)
 
-Status: proposed (revised 2026-01-01 after nodestore/nodeadmin source
+Status: implemented 2027-01-02 for export + diff; materialize/run explicitly
+deferred (originally revised 2026-01-01 after nodestore/nodeadmin source
 verification; re-verified 2027-01-01 at the current pins: `golang.go` in
 nodestore v0.37.0, `workflow-export-golang` endpoint in nodeadmin
 v0.37.0 — analysis stands)
@@ -79,6 +80,43 @@ materialize declarations back — scriptable and offline-capable.
    snapshot semantics (store→Go is one-directional; editor changes
    require re-export; drift is deliberate); pointer to editor's
    built-in Export-as-Go for the interactive path.
+
+## Implementation plan (2027-01-02)
+
+Explicit v1 decision: choose option (c). Ship `flow export` and `flow diff`;
+do not implement `flow materialize` or `flow run` in this iteration because a
+Go declaration cannot be loaded by an already-compiled runtime binary.
+
+1. Add a `noderun flow` command group with existing flag-package conventions:
+   - `flow export <workflow-id-or-name> --out <dir> [--package name] [--data-dir DIR]`
+   - `flow diff <workflow-id-or-name> --dir <pkg> [--data-dir DIR]`
+2. Open the normal app configuration and store offline (no HTTP listener) and
+   resolve the workflow first by id, then by exact name when id lookup fails.
+3. Export with `nodestore.ExportGolang`; write files in sorted name order,
+   create a minimal `go.mod` only when the output directory does not already
+   have one, run `go mod tidy` for that newly created module so the exported
+   package builds standalone, and remove only stale `.go` files carrying the
+   nodestore generated marker. Hand-written files and unrelated files survive
+   regeneration. Print written/deleted counts and the sorted `Stripped` scrub report without
+   printing secret values.
+4. Require the Go toolchain for first-time export module finalization and
+   for diffing. Diff by compiling the declaration in a temporary inspection
+   module and running a tiny generated inspector that emits the declaration
+   as JSON. This preserves Go-source declaration semantics without
+   implementing deploy or materialize. Document that module resolution is
+   offline only when dependencies are already in the module cache.
+5. Compare id-keyed workflow state: workflow metadata, deployed/paused flags,
+   canonicalized view, node ids/types/canonical data/positions/group ids, and
+   edge ids/endpoints/keys. Scrub credential/sensitive keys from both sides
+   using the same policy as the export so an unchanged exported workflow can
+   round-trip cleanly. Print stable human-readable drift lines; exit 0 on
+   parity and 1 on drift or operational failure.
+6. Cover command behavior with focused tests using temporary SQLite data dirs:
+   export output compilation inputs, deterministic regeneration, preservation
+   of hand-written files, scrub output, diff parity, and diff drift.
+7. Document the export → git → diff GitOps loop, one-way snapshot semantics,
+   editor Export-as-Go alternative, Go toolchain requirement for diff, and the
+   deferred materialize/build-story decision.
 
 ## Acceptance criteria
 

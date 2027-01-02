@@ -102,6 +102,8 @@ noderun hash-password
 noderun generate-key
 noderun migrate-database [--data-dir DIR]
 noderun rotate-credentials [--data-dir DIR] [--dry-run] [--new-key-env NAME | --new-key-file PATH | --new-key-stdin]
+noderun flow export <workflow-id-or-name> --out DIR [--package NAME] [--data-dir DIR]
+noderun flow diff <workflow-id-or-name> --dir PKG [--data-dir DIR]
 ```
 
 Examples:
@@ -117,6 +119,25 @@ noderun hash-password
 `generate-key` prints one random 32-byte credential key as hex. Put the output in `NODERUN_CREDENTIALS_KEY` and restart NodeRun. Protect the output as secret material.
 
 `rotate-credentials` is an offline maintenance command: stop NodeRun before running it. The new credential key is read from `NODERUN_CREDENTIALS_NEW_KEY`, a named environment variable, an owner-only file, stdin, or a hidden interactive prompt — never from a positional command-line argument. `--dry-run` counts rows without rewriting them. A successful run prints replacement secret configuration for the operator; protect that output because it contains key material.
+
+## Declarative workflows
+
+NodeRun can export a stored workflow as a compilable Go package for GitOps-style review and drift detection:
+
+```bash
+noderun flow export "Daily Report" --out flows/daily-report --package dailyreport
+git add flows/daily-report
+git commit -m "Declare daily report workflow"
+
+# Later, in CI or on another copy of the database:
+noderun flow diff "Daily Report" --dir flows/daily-report
+```
+
+`flow export` opens the configured store directly and does not start the HTTP server or resume deployed workflows. The generated package is deterministic for an unchanged workflow. Regeneration deletes only stale `.go` files carrying the nodestore generated marker; hand-written files without that marker are left in place. Credential fields, sentinel values, common secret keys, and derived environment overlays are omitted from generated source, and the command prints a count-only scrub report.
+
+`flow export` uses the Go toolchain to finalize a newly created module with `go mod tidy`; `flow diff` also needs the Go toolchain because the declaration is Go source. It copies the package into a temporary inspection module, compiles a small inspector, and compares workflow metadata, view, node ids/types/data/positions/groups, and edge ids/endpoints against the store. It exits zero on parity and non-zero with stable diff lines on drift. Dependency resolution is offline only when the required modules are already in the local Go module cache. Because a declaration is executable Go code, only diff packages from trusted repositories; hand-written package initializers can run during inspection.
+
+The snapshot direction is one-way: store → Go. Editor changes are not written back to the package, so re-export after intentional editor changes and review the regeneration diff in git. Drift reported by `flow diff` is therefore deliberate input for audit/review, not automatic proof that either side is wrong. `flow materialize` and deploy-from-source are intentionally not part of this version because an already-compiled `noderun` binary cannot load new Go source; use the editor or API for deployment. For interactive one-off use, the editor's built-in **Export as Go** action downloads the same style of package through the browser.
 
 ## Configuration
 
