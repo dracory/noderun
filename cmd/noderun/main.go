@@ -52,6 +52,12 @@ func runCLI(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 			return runMigrateDatabase(args[1:], stdout, stderr)
 		case "rotate-credentials":
 			return runRotateCredentials(args[1:], stdin, stdout, stderr)
+		case "import":
+			return runImport(args[1:], stdout, stderr)
+		case "export":
+			return runExport(args[1:], stdout, stderr)
+		case "backup":
+			return runBackup(args[1:], stdout, stderr)
 		case "flow":
 			return runFlow(args[1:], stdout, stderr)
 		case "help", "--help", "-h":
@@ -91,6 +97,9 @@ func printUsage(w io.Writer) {
   noderun generate-key
   noderun migrate-database [--data-dir DIR]
   noderun rotate-credentials [--data-dir DIR] [--dry-run] [--new-key-env NAME | --new-key-file PATH | --new-key-stdin]
+  noderun import <file.json> [--name NAME] [--deploy] [--data-dir DIR]
+  noderun export <workflow-id-or-name> -o FILE [--data-dir DIR]
+  noderun backup [--out DIR] [--data-dir DIR]
   noderun flow export <workflow-id-or-name> --out DIR [--package NAME] [--data-dir DIR]
   noderun flow diff <workflow-id-or-name> --dir PKG [--data-dir DIR]
 

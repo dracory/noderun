@@ -102,6 +102,9 @@ noderun hash-password
 noderun generate-key
 noderun migrate-database [--data-dir DIR]
 noderun rotate-credentials [--data-dir DIR] [--dry-run] [--new-key-env NAME | --new-key-file PATH | --new-key-stdin]
+noderun import <file.json> [--name NAME] [--deploy] [--data-dir DIR]
+noderun export <workflow-id-or-name> -o FILE [--data-dir DIR]
+noderun backup [--out DIR] [--data-dir DIR]
 noderun flow export <workflow-id-or-name> --out DIR [--package NAME] [--data-dir DIR]
 noderun flow diff <workflow-id-or-name> --dir PKG [--data-dir DIR]
 ```
@@ -119,6 +122,10 @@ noderun hash-password
 `generate-key` prints one random 32-byte credential key as hex. Put the output in `NODERUN_CREDENTIALS_KEY` and restart NodeRun. Protect the output as secret material.
 
 `rotate-credentials` is an offline maintenance command: stop NodeRun before running it. The new credential key is read from `NODERUN_CREDENTIALS_NEW_KEY`, a named environment variable, an owner-only file, stdin, or a hidden interactive prompt — never from a positional command-line argument. `--dry-run` counts rows without rewriting them. A successful run prints replacement secret configuration for the operator; protect that output because it contains key material.
+
+`import` and `export` are offline Node-RED flow-format commands. `import` stores a flow without starting the HTTP server and remains a draft unless `--deploy` is passed; stop NodeRun first when using SQLite. `export` writes the stored workflow as Node-RED JSON with credential fields stripped. See [Migrating from Node-RED](docs/migrating-from-nodered.md).
+
+`backup` creates a verified SQLite backup directory with `VACUUM INTO`; non-SQLite drivers are refused with guidance to use native database backup tools. See [Backup and restore](docs/backup-restore.md).
 
 ## Declarative workflows
 
@@ -266,9 +273,15 @@ Use the same `DB_DSN`, connection settings, and `DB_PREFIX` as the runtime servi
 
 ## Data directory and backup
 
-The data directory contains the SQLite database (when SQLite is used). Unmigrated legacy installations may also contain `credentials.key`; current installations keep the credential key only in `NODERUN_CREDENTIALS_KEY` secret configuration. Stop NodeRun before copying a live SQLite database, or use SQLite-aware backup tooling.
+The data directory contains the SQLite database (when SQLite is used). Unmigrated legacy installations may also contain `credentials.key`; current installations keep the credential key only in `NODERUN_CREDENTIALS_KEY` secret configuration.
 
-To back up a default SQLite installation, back up the entire data directory and separately back up the configured credential key and any active rotation keyring. The credential key is required to decrypt stored node credentials; losing it makes those secrets unusable. Keep backups private because they contain workflow definitions and encrypted credentials. With a remote database and no legacy key file, NodeRun does not need to create the data directory at all.
+For a file-backed SQLite installation, use:
+
+```bash
+noderun backup --data-dir /var/lib/noderun --out /var/backups/noderun
+```
+
+The command uses SQLite `VACUUM INTO`, verifies the copied database, creates a timestamped mode-`0700` backup directory, and copies a legacy `credentials.key` only when one exists. Environment configuration and credential keys remain the operator's separate secret-backup responsibility. MySQL/MariaDB, PostgreSQL, and Turso/libsql are intentionally refused; use their native consistent dump or snapshot tooling. Restore procedures and rotation interaction are documented in [Backup and restore](docs/backup-restore.md).
 
 Default locations:
 

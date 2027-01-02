@@ -1,10 +1,10 @@
 # Task 07 — Import/export CLI, backup command, and migration runbooks
 
-Status: proposed (revised 2026-01-01 after nodeadmin source verification;
-re-verified 2027-01-01 at the current pins — `nodered.go` import/export in
-nodestore v0.37.0, editor import/export endpoints in nodeadmin v0.37.0;
-backup section updated post-f1409c4 for the removal of file-based admin
-credentials)
+Status: implemented 2027-01-02 (originally proposed 2026-01-01 after
+nodeadmin source verification; re-verified 2027-01-01 at the current pins —
+`nodered.go` import/export in nodestore v0.37.0, editor import/export
+endpoints in nodeadmin v0.37.0; backup section updated post-f1409c4 for the
+removal of file-based admin credentials)
 Priority: P2 — onboarding + operability
 Source: comparison with `kuikie.com/noderun` prototype (2026-01-01)
 
@@ -88,6 +88,57 @@ import/export CLI, a safe backup command, and written runbooks.
 5. Tests: import → export round-trip stability on a sample Node-RED
    JSON; backup produces a restorable SQLite copy (open it, check
    tables); unknown-type warnings surface.
+
+## Implementation plan (2027-01-02)
+
+`VACUUM INTO` was verified through `modernc.org/sqlite` with a restored probe
+table before implementation, so the SQLite backup design uses the live database
+handle rather than file copying.
+
+1. Add top-level offline commands using the existing flag-package conventions:
+   - `noderun import <file.json> [--name NAME] [--deploy] [--data-dir DIR]`
+   - `noderun export <workflow-id-or-name> -o FILE [--data-dir DIR]`
+   - `noderun backup [--out DIR] [--data-dir DIR]`
+2. Reuse `config.NewFromEnv` plus `app.OpenNodeStore` so imports and exports
+   never start the HTTP listener, workflow engine, or deployed nodes. Resolve
+   export workflows first by id and then by exact name, matching `flow export`.
+3. Import with `nodestore.ImportNodeRED` and persist through
+   `store.WorkflowCreate`, the same conversion/store seam used by the editor
+   endpoint. Keep imports as drafts unless `--deploy` is passed; deployment is
+   persisted on the workflow and resumes on the next server boot. Before
+   persisting, scrub plaintext credential-shaped values from the imported
+   in-memory document and report the affected keys without printing values.
+   This keeps untrusted pasted backup material out of workflow rows while
+   preserving the editor path's storage semantics.
+4. Print a deterministic import report: workflow id/name, node count, edge
+   count, per-type counts, unknown executable types, and scrubbed credential
+   keys. Treat `component` definitions and `component:<id>` instances as
+   structural engine types; check the remaining types against the nodebase
+   registry after NodeRun's built-in/contrib blank imports.
+5. Export with `nodestore.ExportNodeRED`; create or truncate the requested
+   file with owner-only permissions because flow documents may contain
+   operational details even though credential values are stripped by the
+   exporter.
+6. Implement backup in `internal/app` so database details stay out of the CLI:
+   accept only the `sqlite` driver, reject in-memory databases and non-SQLite
+   drivers with a native-dump-tool message, execute `VACUUM INTO` through the
+   configured handle, and verify the copy by opening it and running a probe
+   query. The backup directory is timestamped, mode `0700`, and contains
+   `noderun.db` so it can be used directly as a restore `--data-dir` for the
+   default SQLite layout. Copy a legacy `credentials.key` only when present;
+   never print or log secret contents. Always remind operators that env-based
+   credential keys and `.env` configuration are outside the database backup.
+   Interpret `--out` as the parent directory for timestamped backups, defaulting
+   to `<data-dir>/backups`.
+7. Add focused command tests with temporary SQLite data dirs for import/export
+   round-trip stability, draft/deploy flags, unknown-type and secret-scrubbing
+   reports, backup contents/permissions/restorability, non-SQLite refusal, and
+   usage validation.
+8. Create `docs/migrating-from-nodered.md` and `docs/backup-restore.md` and
+   link them from the README. Document offline usage (stop NodeRun first for
+   SQLite imports/restores), export credential behavior, endpoint/auth and
+   filesystem confinement deltas, contrib compatibility, globals, backup
+   contents, restore, rotation, and native dump tools for non-SQLite drivers.
 
 ## Acceptance criteria
 
