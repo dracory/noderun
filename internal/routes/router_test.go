@@ -31,6 +31,7 @@ func newTestApp(t *testing.T) app.AppInterface {
 	t.Setenv("NODERUN_DATA_DIR", t.TempDir())
 	t.Setenv("NODERUN_ADMIN_PASSWORD", "")
 	t.Setenv("NODERUN_ADMIN_PASSWORD_HASH", "$2a$10$RRomtrADL7RWv6Hb.ZK/FOXqRLy4sH1ju85mvfHUFJcwZ9I.fkRjq")
+	t.Setenv("NODERUN_CREDENTIALS_KEY", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_DATABASE", ":memory:")
 

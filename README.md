@@ -33,29 +33,37 @@ go build -o noderun ./cmd/noderun
 ```bash
 docker build -t noderun .
 read -r -s -p 'New NodeRun admin password: ' ADMIN_PASSWORD; echo
-ADMIN_HASH=$(printf '%s\n' "$ADMIN_PASSWORD" | docker run --rm -i noderun hash-password)
+NODERUN_ADMIN_PASSWORD_HASH=$(printf '%s\n' "$ADMIN_PASSWORD" | docker run --rm -i noderun hash-password)
 unset ADMIN_PASSWORD
+NODERUN_CREDENTIALS_KEY=$(docker run --rm noderun generate-key)
+export NODERUN_ADMIN_PASSWORD_HASH NODERUN_CREDENTIALS_KEY
 docker run --rm -p 127.0.0.1:8080:8080 \
-  -e NODERUN_ADMIN_PASSWORD_HASH="$ADMIN_HASH" \
+  -e NODERUN_ADMIN_PASSWORD_HASH \
+  -e NODERUN_CREDENTIALS_KEY \
   -v noderun-data:/home/nonroot/noderun \
   noderun
-unset ADMIN_HASH
+unset NODERUN_ADMIN_PASSWORD_HASH NODERUN_CREDENTIALS_KEY
 ```
 
-The container listens on all container interfaces so Docker can forward the loopback-only host port. `NODERUN_ADMIN_PASSWORD_HASH` is required before it will start. Do not publish the plaintext HTTP port beyond loopback unless a TLS-terminating reverse proxy or NodeRun TLS configuration protects remote login and session cookies.
+The container listens on all container interfaces so Docker can forward the loopback-only host port. `NODERUN_ADMIN_PASSWORD_HASH` and `NODERUN_CREDENTIALS_KEY` are required before the application will start. Store both in your secret manager; in a real deployment, inject them through the container orchestrator rather than shell variables. Do not publish the plaintext HTTP port beyond loopback unless a TLS-terminating reverse proxy or NodeRun TLS configuration protects remote login and session cookies.
 
 ## First run
 
 ```bash
 noderun hash-password
-NODERUN_ADMIN_PASSWORD_HASH='paste-the-generated-hash-here' noderun
+noderun generate-key
+# Copy both outputs into .env or your service environment as
+# NODERUN_ADMIN_PASSWORD_HASH and NODERUN_CREDENTIALS_KEY, then:
+noderun
 ```
 
-Use single quotes around the hash so the shell and `.env` preserve its `$` characters. With otherwise default configuration, NodeRun:
+Use single quotes around the hash so the shell and `.env` preserve its `$` characters. Keep the generated credential key backed up with your service secrets; losing it makes previously stored node credentials unrecoverable. With otherwise default configuration, NodeRun:
 
 - listens on `127.0.0.1:8080`
 - stores SQLite data in the operating system's per-user data directory
-- generates an owner-only credential encryption key on first run
+- never writes secret key material into the data directory
+
+If `NODERUN_CREDENTIALS_KEY` is unset in `local` or `development`, NodeRun instead starts in configuration-required mode: the console and every browser page show a freshly generated, copy-pasteable key, while no database or data directory is created. That value is in memory only for that boot and is never written. Copy it deliberately into the environment or `.env` and restart. In `staging`, `production`, or `testing`, a missing key fails startup with provisioning instructions.
 
 Open <http://127.0.0.1:8080> and log in with the password used to generate the hash. NodeRun does not store the admin password or hash in the data directory; the hash is provisioned configuration. Sessions use an HttpOnly cookie, login forms use CSRF tokens, and failed logins are rate-limited.
 
@@ -91,6 +99,7 @@ NodeRun redacts its own authenticated admin session cookie from `httpTrigger` wo
 noderun [--host HOST] [--port PORT] [--data-dir DIR]
 noderun version
 noderun hash-password
+noderun generate-key
 noderun migrate-database [--data-dir DIR]
 noderun rotate-credentials [--data-dir DIR] [--dry-run] [--new-key-env NAME | --new-key-file PATH | --new-key-stdin]
 ```
@@ -104,6 +113,8 @@ noderun hash-password
 ```
 
 `hash-password` prints a bcrypt hash for a password read interactively or from the first stdin line. Prefer the interactive prompt so the plaintext password does not enter shell history. Put the output in `NODERUN_ADMIN_PASSWORD_HASH` and restart NodeRun. Do not pass passwords as command-line arguments.
+
+`generate-key` prints one random 32-byte credential key as hex. Put the output in `NODERUN_CREDENTIALS_KEY` and restart NodeRun. Protect the output as secret material.
 
 `rotate-credentials` is an offline maintenance command: stop NodeRun before running it. The new credential key is read from `NODERUN_CREDENTIALS_NEW_KEY`, a named environment variable, an owner-only file, stdin, or a hidden interactive prompt — never from a positional command-line argument. `--dry-run` counts rows without rewriting them. A successful run prints replacement secret configuration for the operator; protect that output because it contains key material.
 
@@ -126,7 +137,7 @@ Configuration precedence is:
 | `APP_ENV` | `local` | `local`, `development`, `staging`, `production`, or `testing` |
 | `APP_DEBUG` | `false` | Verbose application/database debugging |
 | `NODERUN_DATA_DIR` | OS user data directory | Data directory (`--data-dir` overrides) |
-| `NODERUN_CREDENTIALS_KEY` | generated locally | 32-byte credential key as hex, base64, or raw bytes |
+| `NODERUN_CREDENTIALS_KEY` | none — required outside local/dev | 32-byte credential key as hex, base64, or raw bytes |
 | `NODERUN_CREDENTIALS_KEYRING` | empty | JSON object of retired credential keys for rotation; invalid entries fail startup |
 | `NODERUN_ADMIN_PASSWORD_HASH` | required | Bcrypt admin password hash; use single quotes in `.env` |
 | `NODERUN_TRUST_PROXY` | `false` | Trust sanitized `X-Forwarded-For`/`X-Forwarded-Proto` from a reverse proxy |
@@ -155,9 +166,11 @@ Configuration precedence is:
 
 NodeRun requires `NODERUN_ADMIN_PASSWORD_HASH` at startup. Generate one with `noderun hash-password`; to rotate the admin password, generate a replacement hash, update the environment, and restart NodeRun. Installations upgrading from file-based credentials can copy the existing bcrypt contents of `admin-password` into this variable, restart once, and then remove `admin-password`, `setup-token`, and any `admin-password.init-*` artifacts. `NODERUN_ADMIN_PASSWORD` is no longer supported. For direct remote access, configure both TLS files or terminate TLS in a trusted reverse proxy; plaintext HTTP is suitable for loopback without the insecure override. Set `APP_URL` to the external HTTPS URL so cookies are marked `Secure` automatically. When using a reverse proxy, set `NODERUN_TRUST_PROXY=true` only if that proxy strips or overwrites `X-Forwarded-For` and `X-Forwarded-Proto`; otherwise clients can spoof login rate-limit identity.
 
+NodeRun also requires an explicitly provisioned `NODERUN_CREDENTIALS_KEY` before the workflow application starts. Generate one with `noderun generate-key`. During a deprecation window, an existing legacy `<data-dir>/credentials.key` is still honored when the environment key is unset; NodeRun logs migration instructions in that case. To migrate, copy the file contents exactly into `NODERUN_CREDENTIALS_KEY` in your secret configuration, restart, verify existing credentials decrypt, then delete `credentials.key`. New installations never create that file.
+
 ## Rotating the credential key
 
-Back up the database and data directory first. Rotation is offline in this version: stop NodeRun before resealing credentials. Generate a new 32-byte key with a secure random generator (for example `openssl rand -hex 32`) and keep it out of shell history and command-line arguments. One convenient input path is stdin:
+Back up the database and current secret configuration first. Rotation is offline in this version: stop NodeRun before resealing credentials. Generate a new 32-byte key with `noderun generate-key` and keep it out of shell history and command-line arguments. One convenient input path is stdin:
 
 ```bash
 read -r -s -p 'New credential key (hex): ' NEW_CREDENTIAL_KEY; echo
@@ -172,7 +185,7 @@ NODERUN_CREDENTIALS_KEY='<new-hex-key>'
 NODERUN_CREDENTIALS_KEYRING='{"<retired-keyid>":"hex:<retired-hex-key>"}'
 ```
 
-Set those values, start NodeRun, and verify existing credentials decrypt. After verification, remove the retired key by clearing or omitting `NODERUN_CREDENTIALS_KEYRING` and restart again. Keeping the retired entry only during transition preserves decryption if rows are resealed in stages or a rotation must be resumed.
+Set those values, start NodeRun, and verify existing credentials decrypt. If rotation loaded the previous key from a legacy `credentials.key` file, the command also prints the exact file to delete after verification. Remove the retired key by clearing or omitting `NODERUN_CREDENTIALS_KEYRING` and restart again. Keeping the retired entry only during transition preserves decryption if rows are resealed in stages or a rotation must be resumed.
 
 `NODERUN_CREDENTIALS_KEYRING` is a JSON object mapping each non-secret key fingerprint (`keyid`) to its retired secret. Values may be passphrases, but NodeRun-generated and documented keys are raw key material and should use explicit tagged forms: `hex:<64 hex chars>`, `base64:<base64>`, or `raw:<exactly 32 bytes>`. `passphrase:<text>` is also explicit; unprefixed values are treated as passphrases for nodestore compatibility. Startup fails fast when the JSON is malformed, a tagged key is invalid, or a keyid does not match its key.
 
@@ -232,9 +245,9 @@ Use the same `DB_DSN`, connection settings, and `DB_PREFIX` as the runtime servi
 
 ## Data directory and backup
 
-The data directory contains the SQLite database (when SQLite is used), and the generated credential encryption key. Stop NodeRun before copying a live SQLite database, or use SQLite-aware backup tooling.
+The data directory contains the SQLite database (when SQLite is used). Unmigrated legacy installations may also contain `credentials.key`; current installations keep the credential key only in `NODERUN_CREDENTIALS_KEY` secret configuration. Stop NodeRun before copying a live SQLite database, or use SQLite-aware backup tooling.
 
-To back up a default SQLite installation, back up the entire data directory. The credential key is required to decrypt stored node credentials; losing it makes those secrets unusable. Keep backups private because they contain workflow definitions and encrypted credentials.
+To back up a default SQLite installation, back up the entire data directory and separately back up the configured credential key and any active rotation keyring. The credential key is required to decrypt stored node credentials; losing it makes those secrets unusable. Keep backups private because they contain workflow definitions and encrypted credentials. With a remote database and no legacy key file, NodeRun does not need to create the data directory at all.
 
 Default locations:
 

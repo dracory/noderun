@@ -1,7 +1,7 @@
 # Task 08 — Secret management model: env-first, fail-closed, no hidden files
 
-Status: partially implemented (revised 2027-01-01 after commit f1409c4
-"feat: require provisioned admin password hashes")
+Status: implemented (revised 2027-01-01; password side originally landed
+in commit f1409c4 "feat: require provisioned admin password hashes")
 Priority: P0 — architectural decision; blocks/reshapes task 05
 Source: first-run UX review + comparison with `kuikie.com/noderun` prototype
 
@@ -62,7 +62,69 @@ The original problem survives for the **second** secret system only:
   (`app_implementation.go` line 112 `os.MkdirAll`) even when a remote
   database means nothing needs local disk.
 
-## Remaining work items
+## Implementation plan (2027-01-01)
+
+1. **Split key loading from key creation.** Delete `credentials.key`
+   auto-generation and the publish-to-disk path. `internal/secrets` will only
+   decode an explicitly configured key or read an existing legacy
+   `credentials.key`; it must never create the data directory or a key file.
+   Return source metadata so callers can log the legacy deprecation warning
+   without guessing or rereading the file.
+2. **Centralize startup policy.** Resolve credentials in one place before the
+   database is opened: configured env key first, existing legacy file second,
+   otherwise fail closed in staging/production/testing and enter
+   configuration-required mode only in local/development. Rotation uses the
+   same loader so the deprecation behavior stays mirrored.
+3. **Configuration-required mode.** In local/development with no usable key,
+   start the HTTP listener without opening the database or creating the data
+   directory. Generate a fresh random key in memory per boot, print a console
+   banner, and serve one static page on every route with copy-pasteable
+   `NODERUN_CREDENTIALS_KEY` provisioning instructions. The generated value is
+   never written and the mode never initializes the workflow app, so it cannot
+   encrypt anything with an ephemeral key.
+4. **Lazy filesystem writes.** Remove the unconditional data-directory
+   `MkdirAll` from `app.New`. Create directories only when a file-backed
+   SQLite database (or another explicitly configured filesystem feature such
+   as `NODERUN_FILE_ROOT`) requires them. Remote databases with env-provided
+   keys must perform no data-directory writes. Legacy key reads must not
+   create anything.
+5. **Provisioning CLI.** Add `noderun generate-key`, printing one hex-encoded
+   32-byte key to stdout, matching the explicit provisioning loop used by
+   `hash-password` and `rotate-credentials`.
+6. **Docs, migration notes, and tests.** Update README, `.env.example`, and
+   this task with operator instructions and legacy migration behavior. Add
+   regression tests for fail-closed startup, configuration-required serving,
+   legacy fallback, key generation, and lazy data-directory behavior; run
+   formatting, unit tests, race tests, vet/lint, and build before PR review.
+
+## Implementation status (2027-01-01)
+
+The remainder is implemented:
+
+- `internal/secrets` no longer auto-generates or publishes `credentials.key`;
+  it decodes explicit configuration or reads the legacy file without creating
+  directories, while `noderun generate-key` provides the provisioning loop.
+- Startup policy is centralized in `app.ResolveCredentialKey`. Env
+  configuration wins, an existing legacy file boots with deprecation
+  instructions, production/staging/testing fail closed with generation
+  instructions, and local/development enter configuration-required mode.
+- Configuration-required mode starts only the already-bound HTTP listener,
+  emits the console banner, and serves the static provisioning page on every
+  path. It does not construct the workflow app, open the database, create the
+  data directory, or persist the per-boot generated key.
+- The unconditional data-directory creation in `app.New` is gone. Database
+  opening lazily creates only the parent directory required for file-backed
+  SQLite-like databases; server and in-memory databases perform no data-dir
+  writes. Explicit `NODERUN_FILE_ROOT` creation remains unchanged because that
+  filesystem use is operator-configured.
+- Credential rotation now loads through the same env-first/legacy-file path
+  and refuses to run when no key exists, keeping the task 05 migration mirror
+  intact.
+- The optional plaintext-credential development escape hatch was not added:
+  the task marks it optional, and the implemented fail-closed model does not
+  need a second insecure mode.
+
+## Original remaining work items (implemented)
 
 ### 1. Credential encryption key — env-only, fail-closed
 

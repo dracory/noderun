@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/dracory/noderun/internal/config"
 	"github.com/dracory/noderun/internal/secrets"
@@ -15,15 +14,54 @@ import (
 	"github.com/dracory/nodestore"
 )
 
+// ErrCredentialConfigurationRequired marks the local/development startup
+// state where no credential key is configured. The server uses it to serve
+// provisioning instructions instead of initializing the workflow app.
+var ErrCredentialConfigurationRequired = errors.New("credential key configuration required")
+
+// CredentialKeyResolution carries credential key material and provenance
+// metadata; treat it as secret. Key is intentionally empty when
+// ConfigurationRequired is true: a per-boot generated key must never encrypt
+// application data.
+type CredentialKeyResolution struct {
+	Key                   []byte
+	Source                secrets.CredentialKeySource
+	LegacyPath            string
+	ConfigurationRequired bool
+}
+
+// ResolveCredentialKey applies the credential-key custody policy before any
+// database or filesystem initialization. Explicit environment configuration
+// wins; an existing legacy credentials.key is honored during the deprecation
+// window; otherwise non-local environments fail closed while local and
+// development may serve configuration instructions.
+func ResolveCredentialKey(cfg config.ConfigInterface) (*CredentialKeyResolution, error) {
+	if cfg == nil {
+		return nil, errors.New("cfg is nil")
+	}
+	loaded, err := secrets.LoadCredentialKey(cfg.GetDataDir(), cfg.GetCredentialsKey())
+	if err == nil {
+		return &CredentialKeyResolution{Key: loaded.Key, Source: loaded.Source, LegacyPath: loaded.Path}, nil
+	}
+	if !errors.Is(err, secrets.ErrCredentialKeyNotConfigured) {
+		return nil, err
+	}
+	if cfg.IsEnvLocal() || cfg.IsEnvDevelopment() {
+		return &CredentialKeyResolution{ConfigurationRequired: true}, nil
+	}
+	return nil, fmt.Errorf("%s is required when APP_ENV is %s and no legacy credentials.key exists; run `noderun generate-key`, set %s to the generated value, and restart (losing this key makes stored credentials unrecoverable)", config.KEY_CREDENTIALS_KEY, cfg.GetAppEnv(), config.KEY_CREDENTIALS_KEY)
+}
+
 // CredentialRotationResult reports a key rotation run. Key IDs are non-secret
 // fingerprints and stats contain counts only. RetiredKeyringValue is secret
 // configuration material and must only be exposed through the intentional
 // operator-facing rotation output.
 type CredentialRotationResult struct {
-	Stats               *nodestore.CredentialRotateStats
-	CurrentKeyID        string
-	RetiredKeyID        string
-	RetiredKeyringValue string
+	Stats                *nodestore.CredentialRotateStats
+	CurrentKeyID         string
+	RetiredKeyID         string
+	RetiredKeyringValue  string
+	RetiredKeyLegacyPath string
 }
 
 func parseCredentialKeyring(cfg config.ConfigInterface) (map[string][]byte, error) {
@@ -68,11 +106,14 @@ func RotateCredentials(ctx context.Context, cfg config.ConfigInterface, newKey [
 	if err != nil {
 		return nil, err
 	}
-	if migrationUsesLocalDataDir(cfg) {
-		if err := os.MkdirAll(cfg.GetDataDir(), 0o700); err != nil {
-			return nil, fmt.Errorf("create data directory: %w", err)
+	loadedKey, err := secrets.LoadCredentialKey(cfg.GetDataDir(), cfg.GetCredentialsKey())
+	if err != nil {
+		if errors.Is(err, secrets.ErrCredentialKeyNotConfigured) {
+			return nil, fmt.Errorf("%s is required for credential rotation; run `noderun generate-key` and configure it before rotating credentials", config.KEY_CREDENTIALS_KEY)
 		}
+		return nil, err
 	}
+	currentKey := loadedKey.Key
 	neatDB, err := databaseOpen(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
@@ -83,10 +124,6 @@ func RotateCredentials(ctx context.Context, cfg config.ConfigInterface, newKey [
 		return nil, fmt.Errorf("database handle: %w", err)
 	}
 
-	currentKey, err := secrets.CredentialKey(cfg.GetDataDir(), cfg.GetCredentialsKey())
-	if err != nil {
-		return nil, err
-	}
 	if bytes.Equal(currentKey, newKey) {
 		return nil, errors.New("new credential key matches the current key")
 	}
@@ -134,10 +171,11 @@ func RotateCredentials(ctx context.Context, cfg config.ConfigInterface, newKey [
 
 	stats, rotateErr := nodeStore.CredentialRotateKeys(ctx, apply)
 	result := &CredentialRotationResult{
-		Stats:               stats,
-		CurrentKeyID:        nodestore.CredentialKeyID(newKey),
-		RetiredKeyID:        currentKeyID,
-		RetiredKeyringValue: "hex:" + hex.EncodeToString(currentKey),
+		Stats:                stats,
+		CurrentKeyID:         nodestore.CredentialKeyID(newKey),
+		RetiredKeyID:         currentKeyID,
+		RetiredKeyringValue:  "hex:" + hex.EncodeToString(currentKey),
+		RetiredKeyLegacyPath: loadedKey.Path,
 	}
 	if rotateErr != nil {
 		return result, fmt.Errorf("rotate credentials: %w", rotateErr)

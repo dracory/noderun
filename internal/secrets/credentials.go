@@ -1,4 +1,4 @@
-// Package secrets manages locally persisted secret key material.
+// Package secrets manages credential key material.
 package secrets
 
 import (
@@ -13,6 +13,26 @@ import (
 )
 
 const credentialKeyFile = "credentials.key"
+
+// ErrCredentialKeyNotConfigured reports that neither an explicit credential
+// key nor a legacy credentials.key file is available.
+var ErrCredentialKeyNotConfigured = errors.New("credential key is not configured")
+
+// CredentialKeySource identifies where credential key material came from.
+type CredentialKeySource string
+
+const (
+	CredentialKeySourceConfigured CredentialKeySource = "configured"
+	CredentialKeySourceLegacyFile CredentialKeySource = "legacy-file"
+)
+
+// LoadedCredentialKey carries credential key material plus non-secret
+// provenance metadata used for migration warnings.
+type LoadedCredentialKey struct {
+	Key    []byte
+	Source CredentialKeySource
+	Path   string
+}
 
 // DecodeKey decodes a 32-byte key supplied as hex, base64, or raw bytes.
 func DecodeKey(value string) ([]byte, error) {
@@ -32,42 +52,49 @@ func DecodeKey(value string) ([]byte, error) {
 	return nil, errors.New("credential key must decode to exactly 32 bytes (hex, base64, or raw)")
 }
 
-// CredentialKey loads the credential encryption key from dataDir, generating
-// and persisting it with owner-only permissions on first use. The environment
-// override wins and is never written to disk.
-func CredentialKey(dataDir, override string) ([]byte, error) {
-	if override != "" {
-		return DecodeKey(override)
-	}
-	if dataDir == "" {
-		return nil, errors.New("data directory is empty")
-	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create data directory: %w", err)
-	}
-	path := filepath.Join(dataDir, credentialKeyFile)
-	if key, err := readKeyFile(path); err == nil {
-		return key, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-
+// GenerateKey creates a new random 32-byte credential key. Callers decide
+// where custody of the key lives; this package never persists it.
+func GenerateKey() ([]byte, error) {
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, fmt.Errorf("generate credential key: %w", err)
 	}
-	encoded := hex.EncodeToString(key) + "\n"
-	if err := publishKeyFile(path, []byte(encoded)); err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			return nil, err
-		}
-		loaded, loadErr := readKeyFile(path)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		return loaded, nil
-	}
 	return key, nil
+}
+
+// GenerateKeyHex creates a new random credential key encoded for operator
+// configuration.
+func GenerateKeyHex() (string, error) {
+	key, err := GenerateKey()
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(key), nil
+}
+
+// LoadCredentialKey resolves explicitly configured key material first, then
+// falls back to an existing legacy credentials.key file. It never creates the
+// data directory, generates a key, or writes key material to disk.
+func LoadCredentialKey(dataDir, override string) (*LoadedCredentialKey, error) {
+	if override != "" {
+		key, err := DecodeKey(override)
+		if err != nil {
+			return nil, fmt.Errorf("configured credential key: %w", err)
+		}
+		return &LoadedCredentialKey{Key: key, Source: CredentialKeySourceConfigured}, nil
+	}
+	if dataDir == "" {
+		return nil, errors.New("data directory is empty")
+	}
+	path := filepath.Join(dataDir, credentialKeyFile)
+	key, err := readKeyFile(path)
+	if err == nil {
+		return &LoadedCredentialKey{Key: key, Source: CredentialKeySourceLegacyFile, Path: path}, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrCredentialKeyNotConfigured
+	}
+	return nil, err
 }
 
 func readKeyFile(path string) ([]byte, error) {
@@ -83,40 +110,4 @@ func readKeyFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("read credential key: %w", err)
 	}
 	return key, nil
-}
-
-func publishKeyFile(path string, encoded []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".credentials-key-*")
-	if err != nil {
-		return fmt.Errorf("create temporary credential key: %w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("secure temporary credential key: %w", err)
-	}
-	if _, err := tmp.Write(encoded); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write credential key: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("sync credential key: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close credential key: %w", err)
-	}
-	if err := os.Link(tmpPath, path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return err
-		}
-		return fmt.Errorf("publish credential key: %w", err)
-	}
-	return nil
 }

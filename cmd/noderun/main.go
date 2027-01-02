@@ -43,6 +43,8 @@ func runCLI(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 			return 0
 		case "hash-password":
 			return runHashPassword(args[1:], stdin, stdout, stderr)
+		case "generate-key":
+			return runGenerateKey(args[1:], stdout, stderr)
 		case "reset-password":
 			_, _ = fmt.Fprintln(stderr, "noderun reset-password: file-based credentials were removed; run `noderun hash-password` and configure NODERUN_ADMIN_PASSWORD_HASH")
 			return 1
@@ -84,11 +86,13 @@ func printUsage(w io.Writer) {
   noderun [--host HOST] [--port PORT] [--data-dir DIR]
   noderun version
   noderun hash-password
+  noderun generate-key
   noderun migrate-database [--data-dir DIR]
   noderun rotate-credentials [--data-dir DIR] [--dry-run] [--new-key-env NAME | --new-key-file PATH | --new-key-stdin]
 
-With no configuration, noderun serves the admin on 127.0.0.1:8080 using SQLite
-in the operating system's per-user data directory.
+With no credential key in local/development, noderun serves configuration
+instructions on 127.0.0.1:8080 without creating local state. Once configured,
+SQLite uses the operating system's per-user data directory by default.
 `)
 }
 
@@ -116,6 +120,28 @@ func runHashPassword(args []string, stdin *os.File, stdout, stderr io.Writer) in
 		return 1
 	}
 	_, _ = fmt.Fprintln(stdout, string(hash))
+	return 0
+}
+
+func runGenerateKey(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("generate-key", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintf(stderr, "generate-key does not accept positional arguments\n")
+		return 2
+	}
+	key, err := secrets.GenerateKeyHex()
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "noderun generate-key:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintln(stdout, key)
 	return 0
 }
 
@@ -205,6 +231,9 @@ func runRotateCredentials(args []string, stdin *os.File, stdout, stderr io.Write
 	_, _ = fmt.Fprintln(stdout, "set this configuration before restarting NodeRun:")
 	_, _ = fmt.Fprintf(stdout, "%s='%s'\n", config.KEY_CREDENTIALS_KEY, hex.EncodeToString(newKey))
 	_, _ = fmt.Fprintf(stdout, "%s='{\"%s\":\"%s\"}'\n", config.KEY_CREDENTIALS_KEYRING, result.RetiredKeyID, result.RetiredKeyringValue)
+	if result.RetiredKeyLegacyPath != "" {
+		_, _ = fmt.Fprintf(stdout, "after verifying the restarted instance, delete the deprecated legacy key file %q\n", result.RetiredKeyLegacyPath)
+	}
 	_, _ = fmt.Fprintf(stdout, "after verifying the restarted instance, remove the retired key by clearing %s\n", config.KEY_CREDENTIALS_KEYRING)
 	return 0
 }
@@ -362,6 +391,91 @@ func newHTTPServer(cfg config.ConfigInterface, handler http.Handler, tlsConfig *
 	}
 }
 
+func configurationRequiredHandler(generatedKey string) http.Handler {
+	page := `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>NodeRun configuration required</title></head>
+<body style="font-family:system-ui,sans-serif;margin:3rem auto;max-width:46rem;line-height:1.5;padding:0 1rem">
+<h1>NodeRun is not configured</h1>
+<p>NodeRun needs an explicitly provisioned credential encryption key before it can store credentials or start the workflow application.</p>
+<p>Copy this line into the service environment or <code>.env</code>, then restart NodeRun:</p>
+<pre style="background:#f4f4f4;padding:1rem;overflow-x:auto"><code>` + config.KEY_CREDENTIALS_KEY + `=` + generatedKey + `</code></pre>
+<p>This value is generated in memory for this boot only and is never written to disk. If NodeRun restarts before you copy it, a different value will be shown.</p>
+<p>Keep the key backed up with your other service secrets. Losing it makes previously stored credentials unrecoverable; rotating or regenerating it later must be a deliberate operator action.</p>
+</body>
+</html>`
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, page)
+	})
+}
+
+func printConfigurationRequiredBanner(w io.Writer, generatedKey, appURL string) {
+	_, _ = fmt.Fprintf(w, `
+============================================================
+NodeRun is not configured.
+Open %s for provisioning instructions, or set this environment
+variable in the service environment or .env and restart:
+
+%s=%s
+
+This key is generated in memory for this boot only and is never
+written to disk. Keep it backed up: losing it makes previously
+stored credentials unrecoverable.
+============================================================
+`, appURL, config.KEY_CREDENTIALS_KEY, generatedKey)
+}
+
+func runConfigurationRequiredServer(cfg config.ConfigInterface, listener net.Listener, tlsConfig *tls.Config) error {
+	generatedKey, err := secrets.GenerateKeyHex()
+	if err != nil {
+		_ = listener.Close()
+		return fmt.Errorf("generate configuration-required credential key: %w", err)
+	}
+	printConfigurationRequiredBanner(os.Stderr, generatedKey, cfg.GetAppUrl())
+
+	server := newHTTPServer(cfg, configurationRequiredHandler(generatedKey), tlsConfig)
+	serveErr := make(chan error, 1)
+	go func() {
+		if tlsConfig != nil {
+			serveErr <- server.ServeTLS(listener, "", "")
+			return
+		}
+		serveErr <- server.Serve(listener)
+	}()
+
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger.Warn("noderun configuration required", "version", config.Version, "url", cfg.GetAppUrl(), "listen", listener.Addr().String(), "missing", config.KEY_CREDENTIALS_KEY)
+
+	select {
+	case err := <-serveErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("serve configuration-required mode: %w", err)
+		}
+		return nil
+	case <-sigs:
+	}
+
+	logger.Info("shutdown signal received")
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownErr := server.Shutdown(shutdownCtx)
+	shutdownCancel()
+	if shutdownErr != nil {
+		if err := server.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("close active HTTP connections: %w", err))
+		}
+	}
+	if shutdownErr != nil {
+		return fmt.Errorf("stop configuration-required HTTP server: %w", shutdownErr)
+	}
+	return nil
+}
+
 func runServer(overrides config.Overrides) error {
 	cfg, err := config.NewFromEnv(overrides)
 	if err != nil {
@@ -389,6 +503,15 @@ func runServer(overrides config.Overrides) error {
 			Certificates: []tls.Certificate{certificate},
 			MinVersion:   tls.VersionTLS12,
 		}
+	}
+
+	credentialKey, err := app.ResolveCredentialKey(cfg)
+	if err != nil {
+		_ = listener.Close()
+		return fmt.Errorf("resolve credential key: %w", err)
+	}
+	if credentialKey.ConfigurationRequired {
+		return runConfigurationRequiredServer(cfg, listener, tlsConfig)
 	}
 
 	a, err := app.New(cfg)
