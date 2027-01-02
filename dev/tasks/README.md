@@ -14,7 +14,10 @@ knobs `NODERUN_FILE_ROOT`/`NODERUN_FILE_ROOT_UNRESTRICTED`/
 `NODERUN_ALLOW_EXEC`/`NODERUN_MAX_STEPS`), **05** credential keyring
 rotation (`NODERUN_CREDENTIALS_KEYRING` plus the offline
 `rotate-credentials` command, using tagged raw-key keyring parsing added
-upstream in nodestore PR #8), and **09** security policy decisions (all
+upstream in nodestore PR #8), **08** secret management model
+(env-first credential keys, fail-closed startup, configuration-required
+local mode, legacy `credentials.key` deprecation, and lazy data-directory
+creation, PR #18), and **09** security policy decisions (all
 four decided and implemented: split plaintext transport policy with
 `NODERUN_ALLOW_INSECURE_HTTP`, tri-state `NODERUN_SECURE_COOKIES`,
 admin-session-cookie redaction in flow metadata via upstream
@@ -37,7 +40,6 @@ it next upgrades.
 |---|------|----------|-------|
 | 06 | [Declarative Go workflows CLI](06-declarative-workflows-cli.md) | P2 | editor "Export as Go" already ships in nodeadmin — remaining gap is offline CLI (export/diff; materialize deferred) |
 | 07 | [Import/export CLI, backup, runbooks](07-import-backup-runbooks.md) | P2 | editor Node-RED import/export already exists — remaining gaps are offline CLI, `noderun backup` (VACUUM INTO), and a `docs/` directory |
-| 08 | [Secret management model](08-secret-management-model.md) | P0 | env-first, fail-closed, no hidden files — password side landed in f1409c4; remaining: credential-key fail-closed and lazy data dir |
 
 ## Implementation order
 
@@ -46,8 +48,7 @@ discovery order. Implement in this order instead:
 
 | Order | Task(s) | Why this position |
 |---|---|---|
-| 1 | **08** (remainder) | P0 architectural foundation — credential-key fail-closed + lazy data dir. |
-| 2 | **07, 06** | Feature work, independent of the security line. 07 first (operator-facing backup/docs, migration audience), then 06; they share `nodestore` conversion code so keep them adjacent. |
+| 1 | **07, 06** | Feature work, independent of the security line. 07 first (operator-facing backup/docs, migration audience), then 06; they share `nodestore` conversion code so keep them adjacent. |
 
 Parallelizable: 06 and 07.
 
